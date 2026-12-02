@@ -309,6 +309,10 @@ export type ProviderSpec = {
   auth: "oauth" | "credentials" | "serverkey" | "open"; writeNeedsSignIn: boolean; hasWrite: boolean; setupDoc: string;
   connectFields: ProviderInput[]; views: ProviderView[]; actions: ProviderAction[]; settings: ProviderSetting[];
 };
+export type ConnectorAction = { id: string; label: string; hint: string | null; inputs: ProviderInput[] };
+export type Connector = { key: string; name: string; icon: string; color: string; account: string; auth: string; hasWrite: boolean; connected: boolean; accountName: string | null; write: boolean; updatedAtUtc: string | null; views: number; actions: ConnectorAction[]; automations: number };
+export type ConnectorAutomation = { id: string; appKey: string; appName: string; actionId: string; actionLabel: string; name: string; inputs: Record<string, string>; frequency: "hourly" | "daily" | "weekly"; hour: number; minute: number; weekday: number; enabled: boolean; nextRunUtc: string; lastRunUtc: string | null; lastStatus: "ok" | "failed" | null; lastMessage: string | null };
+export type NewConnectorAutomation = { appKey: string; actionId: string; name: string; frequency: string; hour: number; minute: number; weekday: number; tzOffsetMinutes: number; inputs: Record<string, string> };
 export type ProviderItem = { id: string; title: string; subtitle: string | null; url: string | null; badge: string | null; image: string | null; drill: string | null; body: string | null };
 export type ProviderActionResult = { message: string; url: string | null };
 export type OneAppStatus = { configured: boolean; connected: boolean; connectionId: string | null; accountId: string | null; accountName: string | null; write: boolean; scopes: string | null; extra: Record<string, string>; error: string | null };
@@ -626,6 +630,12 @@ export const api = {
   updateOneAppSettings: (key: AnyOneAppKey, values: OneAppSettings) => apiFetch<OneAppSettings>(`/api/integrations/${key}/settings`, { method: "PUT", body: JSON.stringify(values) }),
   oneAppDashboard: (key: AnyOneAppKey) => apiFetch<OneAppDashboard>(`/api/integrations/${key}/dashboard`),
 
+  connectors: () => apiFetch<Connector[]>("/api/connectors"),
+  connectorAutomations: () => apiFetch<ConnectorAutomation[]>("/api/connectors/automations"),
+  createConnectorAutomation: (a: NewConnectorAutomation) => apiFetch<ConnectorAutomation>("/api/connectors/automations", json(a)),
+  setConnectorAutomation: (id: string, on: boolean) => apiFetch<void>(`/api/connectors/automations/${id}/enabled?on=${on}`, { method: "POST" }),
+  deleteConnectorAutomation: (id: string) => apiFetch<void>(`/api/connectors/automations/${id}`, { method: "DELETE" }),
+  runConnectorAutomation: (id: string) => apiFetch<{ ok: boolean; message: string }>(`/api/connectors/automations/${id}/run`, { method: "POST" }),
   providerSpec: (key: ProviderAppKey) => apiFetch<ProviderSpec>(`/api/integrations/${key}/spec`),
   providerStatuses: () => apiFetch<Record<string, boolean>>("/api/integrations/provider-apps/statuses"),
   providerView: (key: ProviderAppKey, view: string, params: Record<string, string> = {}) => apiFetch<ProviderItem[]>(`/api/integrations/${key}/views/${view}?${new URLSearchParams(params).toString()}`),

@@ -608,6 +608,27 @@ public static class ProviderEngine
         a.Views.Select(v => new ViewDto(v.Id, v.Label, v.TakesArg, v.Hidden, v.Dashboard, v.Empty, v.Inputs)).ToArray(),
         a.Actions.Select(x => new ActionDto(x.Id, x.Label, x.Hint, x.Inputs)).ToArray(), a.AllSettings());
 
+    /// <summary>The action's inputs trimmed, defaulted and checked, or null when one is missing or invalid (<see cref="LastInputError"/> says which).</summary>
+    public static Dictionary<string, string>? NormalizeActionInputs(ActionSpec spec, IDictionary<string, string>? given) => CheckInputs(spec, given, out _);
+
+    public static string LastInputError(ActionSpec spec, IDictionary<string, string>? given) => CheckInputs(spec, given, out var error) is null ? error! : "";
+
+    private static Dictionary<string, string>? CheckInputs(ActionSpec spec, IDictionary<string, string>? given, out string? error)
+    {
+        error = null;
+        var inputs = new Dictionary<string, string>();
+        foreach (var i in spec.Inputs)
+        {
+            var v = (given is not null && given.TryGetValue(i.Key, out var g) ? g : "").Trim();
+            if (v.Length == 0 && i.Default is not null) v = i.Default;
+            if (i.Required && v.Length == 0) { error = $"Enter {i.Label.ToLowerInvariant()}."; return null; }
+            if (v.Length > (i.Kind == "textarea" ? 5000 : 500)) { error = $"{i.Label} is too long."; return null; }
+            if (i.Kind == "select" && i.Options is not null && v.Length > 0 && !i.Options.Contains(v)) { error = $"Choose a valid {i.Label.ToLowerInvariant()}."; return null; }
+            inputs[i.Key] = v;
+        }
+        return inputs;
+    }
+
     public static void MapProviderApps(this IEndpointRouteBuilder routes)
     {
         routes.MapGet("/api/integrations/provider-apps/statuses", async (IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct) =>
@@ -676,16 +697,7 @@ public static class ProviderEngine
         {
             var spec = app.Actions.FirstOrDefault(x => x.Id == action);
             if (spec is null) return Results.NotFound();
-            var inputs = new Dictionary<string, string>();
-            foreach (var i in spec.Inputs)
-            {
-                var v = (body.Inputs is not null && body.Inputs.TryGetValue(i.Key, out var given) ? given : "").Trim();
-                if (v.Length == 0 && i.Default is not null) v = i.Default;
-                if (i.Required && v.Length == 0) return Results.Problem(statusCode: 400, title: $"Enter {i.Label.ToLowerInvariant()}.");
-                if (v.Length > (i.Kind == "textarea" ? 5000 : 500)) return Results.Problem(statusCode: 400, title: $"{i.Label} is too long.");
-                if (i.Kind == "select" && i.Options is not null && v.Length > 0 && !i.Options.Contains(v)) return Results.Problem(statusCode: 400, title: $"Choose a valid {i.Label.ToLowerInvariant()}.");
-                inputs[i.Key] = v;
-            }
+            if (NormalizeActionInputs(spec, body.Inputs) is not { } inputs) return Results.Problem(statusCode: 400, title: LastInputError(spec, body.Inputs));
             var ctx = await RequireAsync(app, who.UserId, true, db, p, c, h, ct);
             var result = await spec.Run(ctx, inputs);
             return Results.Ok(new ActionResponse(result.Message, result.Url));
