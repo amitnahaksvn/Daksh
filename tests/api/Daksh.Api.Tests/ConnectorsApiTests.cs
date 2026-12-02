@@ -355,9 +355,11 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     }
 
     [Fact]
-    public void The_real_app_runs_the_worker()
+    public void The_app_runs_the_worker_unless_it_is_switched_off()
     {
-        Assert.Contains(_f.Services.GetServices<IHostedService>(), s => s is ConnectorAutomationWorker);
+        Assert.DoesNotContain(_f.Services.GetServices<IHostedService>(), s => s is ConnectorAutomationWorker); // off in the test host
+        using var on = _root.WithWebHostBuilder(b => b.UseSetting("Connectors:Worker", "true"));
+        Assert.Contains(on.Services.GetServices<IHostedService>(), s => s is ConnectorAutomationWorker);
     }
 
     [Fact]
