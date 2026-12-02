@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Daksh.Api.Auth;
 using Daksh.Api.Modules;
 using Daksh.Platform.Security;
 using Daksh.TestSupport;
@@ -43,7 +44,12 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     }
 
     private static string NewUser() => $"conn-{Environment.TickCount64}-{Interlocked.Increment(ref _n)}";
-    private HttpClient As(string user) { var c = _f.CreateClient(); c.DefaultRequestHeaders.Add("X-Dev-User", user); return c; }
+    private HttpClient As(string user)
+    {
+        var c = _f.CreateClient();
+        c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _f.Services.GetRequiredService<UserTokenService>().CreateAccessToken(user, $"{user}@test.local").Token);
+        return c;
+    }
     private IMongoDatabase Db => _f.Services.GetRequiredService<IMongoDatabase>();
     private IMongoCollection<ConnectorAutomation> Autos => Db.GetCollection<ConnectorAutomation>("connectorAutomations");
 
