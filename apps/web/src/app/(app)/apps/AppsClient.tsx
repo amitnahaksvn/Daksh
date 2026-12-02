@@ -165,6 +165,7 @@ const APP_META: Record<string, { priority: Priority; description: string }> = {
   "zerodha-kite": { priority: "Low", description: "Zerodha holdings, positions and funds." },
   "etsy": { priority: "Low", description: "Etsy orders and listings." },
   "hubspot": { priority: "Low", description: "HubSpot contacts and deals." },
+  "whatsapp-business": { priority: "Medium", description: "Your WhatsApp Business number: status, templates and sending." },
   "tlon": { priority: "Low", description: "Chat with Daksh through Tlon." },
   "webchat": { priority: "Low", description: "Embed a web chat widget for Daksh." },
   "apple-notes": { priority: "Low", description: "Search and add notes in Apple Notes." },

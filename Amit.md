@@ -1159,6 +1159,16 @@ App key `weather`. Free public service: no sign-in and no key. Read-only.
 
 Notes: Open-Meteo's free service is for non-commercial use; for commercial use take one of its paid plans.
 
+### WhatsApp Business
+
+App key `whatsapp-business`. Each person enters their own details. Read-only until full access is turned on.
+
+**Server settings:** none. Each person enters: Access token, Phone number ID, WhatsApp Business Account ID.
+
+1. Nothing to set on the server. Each business creates a Meta app with the **WhatsApp** product, then copies three things into Daksha: a **permanent access token** (Business Settings → System users → generate a token with `whatsapp_business_messaging` and `whatsapp_business_management`), the **Phone number ID** and the **WhatsApp Business Account ID** (both shown on the app's WhatsApp → API setup page).
+
+Notes: This is the WhatsApp Business Platform for a business number. It is separate from the WhatsApp app you connect with a QR code. Meta only delivers incoming messages by webhook, so incoming chats are not listed here; Daksha shows the number, its profile and templates, and sends messages. Marketing and notification messages must use an approved template.
+
 ### Wise
 
 App key `wise`. Each person enters their own details. Read-only.
