@@ -5,6 +5,9 @@ import 'package:logging/logging.dart';
 
 import 'app_models.dart';
 
+part 'gmail_api.dart';
+part 'chat_api.dart';
+
 /// Base URL of the Daksh API. Override with --dart-define=API_URL=...
 /// (Android emulators reach the host machine at 10.0.2.2). Defaults to the hosted API.
 const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://daksh-api.salmonmushroom-0ed2f93e.centralindia.azurecontainerapps.io');
@@ -180,18 +183,46 @@ class GmailSummary {
 
 /// A chat in Telegram or WhatsApp.
 class ChatSummary {
-  ChatSummary(this.chatId, this.name, this.isGroup, this.preview, this.unread);
+  ChatSummary(this.chatId, this.name, this.isGroup, this.preview, this.unread, {this.pinned = false, this.archived = false, this.mutedUntil});
   final String chatId, name, preview;
-  final bool isGroup;
+  final bool isGroup, pinned, archived;
   final int unread;
+  final DateTime? mutedUntil;
+  bool get muted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
+}
+
+class ChatReaction {
+  ChatReaction(this.emoji, this.count, this.mine);
+  final String emoji;
+  final int count;
+  final bool mine;
 }
 
 class ChatMessage {
-  ChatMessage(this.fromMe, this.text, this.at, this.sender);
-  final bool fromMe;
-  final String text;
+  ChatMessage(
+    this.fromMe,
+    this.text,
+    this.at,
+    this.sender, {
+    this.id = '',
+    this.quotedText,
+    this.quotedId,
+    this.reactions = const [],
+    this.mediaKind,
+    this.fileName,
+    this.status,
+    this.deleted = false,
+    this.edited = false,
+    this.starred = false,
+    this.voiceNote = false,
+  });
+  final bool fromMe, deleted, edited, starred, voiceNote;
+  final String text, id;
   final DateTime? at;
-  final String? sender;
+  final String? sender, quotedText, quotedId, mediaKind, fileName;
+  final int? status;
+  final List<ChatReaction> reactions;
+  bool get hasMedia => mediaKind != null;
 }
 
 class ConversationSummary {
@@ -244,6 +275,46 @@ class DakshApi {
     if (res.statusCode == 401) message = 'You need to sign in to continue.';
     _log.info('API error ${res.statusCode} on $method $path');
     throw ApiException(res.statusCode, message, fields);
+  }
+
+  /// Downloads a protected file (chat media, a mail attachment) with the person's sign-in.
+  Future<List<int>> getBytes(String path) async {
+    final request = http.Request('GET', Uri.parse('$_baseUrl$path'))..headers.addAll({..._headers}..remove('Content-Type'));
+    http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(request));
+    } catch (e, st) {
+      _log.warning('Network error on GET $path', e, st);
+      throw ApiException(0, 'Cannot reach the Daksh API. Check your connection and try again.');
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+    var message = res.statusCode == 404 ? 'That file is no longer available.' : 'Could not download the file (${res.statusCode}).';
+    try {
+      message = ((jsonDecode(res.body) as Map<String, dynamic>)['title'] as String?) ?? message;
+    } catch (_) {/* not JSON */}
+    throw ApiException(res.statusCode, message);
+  }
+
+  /// Uploads one file as multipart form data with extra text [fields].
+  Future<void> _sendFile(String path, List<int> bytes, String fileName, Map<String, String> fields) async {
+    final request = http.MultipartRequest('POST', Uri.parse('$_baseUrl$path'))
+      ..headers.addAll({..._headers}..remove('Content-Type'))
+      ..fields.addAll(fields)
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+    http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(request));
+    } catch (e, st) {
+      _log.warning('Network error on POST $path', e, st);
+      throw ApiException(0, 'Cannot reach the Daksh API. Check your connection and try again.');
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return;
+    var message = 'Request failed (${res.statusCode})';
+    try {
+      message = ((jsonDecode(res.body) as Map<String, dynamic>)['title'] as String?) ?? message;
+    } catch (_) {/* non-JSON error body */}
+    if (res.statusCode == 401) message = 'You need to sign in to continue.';
+    throw ApiException(res.statusCode, message);
   }
 
   Future<AssistantReply> sendMessage(String message, {String? conversationId}) async =>
@@ -319,20 +390,50 @@ class DakshApi {
     return [
       for (final c in list.cast<Map<String, dynamic>>())
         ChatSummary(c['chatId'] as String, ((c['name'] ?? c['chatName']) as String?) ?? (c['chatId'] as String), c['isGroup'] == true,
-            (c['lastMessagePreview'] as String?) ?? '', (c['unreadCount'] as num?)?.toInt() ?? 0),
+            (c['lastMessagePreview'] as String?) ?? '', (c['unreadCount'] as num?)?.toInt() ?? 0,
+            pinned: c['pinned'] == true, archived: c['archived'] == true, mutedUntil: DateTime.tryParse((c['mutedUntil'] as String?) ?? '')?.toLocal()),
     ];
   }
 
   Future<List<ChatMessage>> chatMessages(String appKey, String connectionId, String chatId) async {
     final list = (await _send('GET', '/api/integrations/$appKey/$connectionId/chats/${Uri.encodeComponent(chatId)}/messages')) as List;
-    return [
-      for (final m in list.cast<Map<String, dynamic>>())
-        ChatMessage(m['fromMe'] == true, (m['text'] as String?) ?? '', DateTime.tryParse((m['timestamp'] as String?) ?? '')?.toLocal(), m['senderName'] as String?),
-    ];
+    return [for (final m in list.cast<Map<String, dynamic>>()) _chatMessage(m)];
   }
 
-  Future<void> sendChatMessage(String appKey, String connectionId, String chatId, String text) =>
-      _send('POST', '/api/integrations/$appKey/$connectionId/chats/${Uri.encodeComponent(chatId)}/messages', {'text': text});
+  static ChatMessage _chatMessage(Map<String, dynamic> m) {
+    // WhatsApp lists each reaction by who made it; Telegram sends counts. Fold both into counts.
+    final counts = <String, ChatReaction>{};
+    for (final r in ((m['reactions'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
+      final e = r['emoji'] as String? ?? '';
+      if (e.isEmpty) continue;
+      final add = (r['count'] as num?)?.toInt() ?? 1;
+      final prev = counts[e];
+      counts[e] = ChatReaction(e, (prev?.count ?? 0) + add, (prev?.mine ?? false) || r['mine'] == true || r['by'] == 'me');
+    }
+    return ChatMessage(
+      m['fromMe'] == true,
+      (m['text'] as String?) ?? '',
+      DateTime.tryParse((m['timestamp'] as String?) ?? '')?.toLocal(),
+      m['senderName'] as String?,
+      id: ((m['messageId'] ?? m['id']) as String?) ?? '',
+      quotedText: (m['quotedText'] ?? m['replyToText']) as String?,
+      quotedId: (m['quotedMessageId'] ?? m['replyToId']) as String?,
+      reactions: counts.values.toList(),
+      mediaKind: m['hasMedia'] == true ? ((m['mediaKind'] as String?) ?? 'file') : null,
+      fileName: m['fileName'] as String?,
+      status: (m['status'] as num?)?.toInt(),
+      deleted: m['deleted'] == true,
+      edited: m['edited'] == true,
+      starred: m['starred'] == true,
+      voiceNote: m['voiceNote'] == true,
+    );
+  }
+
+  Future<void> sendChatMessage(String appKey, String connectionId, String chatId, String text, {String? replyToId}) =>
+      _send('POST', '/api/integrations/$appKey/$connectionId/chats/${Uri.encodeComponent(chatId)}/messages', {
+        'text': text,
+        if (replyToId != null) (appKey == 'whatsapp' ? 'quotedMessageId' : 'replyToId'): replyToId,
+      });
 
   // ── Assistant history ───────────────────────────────────────────────────────────────────────────────────────────────
   Future<List<ConversationSummary>> conversations() async => [

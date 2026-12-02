@@ -74,6 +74,19 @@ function Icon({ path, className = "h-5 w-5" }: { path: string; className?: strin
 }
 
 type Draft = { to: string; subject: string; body: string };
+type Attached = { fileName: string; mimeType: string; data: string; size: number };
+
+const MAX_ATTACHMENT_BYTES = 14 * 1024 * 1024;
+
+/** Reads a chosen file as base64 for the send endpoint. */
+function readAttachment(file: File): Promise<Attached> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.onload = () => resolve({ fileName: file.name, mimeType: file.type || "application/octet-stream", data: String(reader.result).split(",")[1] ?? "", size: file.size });
+    reader.readAsDataURL(file);
+  });
+}
 
 export function GmailMailbox({ showImages, onOpenSettings, initial }: {
   showImages: boolean; onOpenSettings?: () => void;
@@ -92,6 +105,7 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(initial?.compose ? { to: "", subject: "", body: "" } : null);
   const [sending, setSending] = useState(false);
+  const [attached, setAttached] = useState<Attached[]>([]);
   const request = useRef(0);
 
   const load = useCallback(async (search: string, pageToken?: string | null, append = false) => {
@@ -185,8 +199,9 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
     setSending(true);
     setError(null);
     try {
-      await api.sendGmailMessage(draft);
+      await api.sendGmailMessage({ ...draft, attachments: attached.map(({ fileName, mimeType, data }) => ({ fileName, mimeType, data })) });
       setDraft(null);
+      setAttached([]);
       setNotice("Message sent.");
       window.setTimeout(() => setNotice(null), 4000);
     } catch (err) {
@@ -341,7 +356,33 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
           <input value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} required placeholder="To" aria-label="To" className={`${inputClass} !rounded-none !border-0 !border-b`} />
           <input value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} required placeholder="Subject" aria-label="Subject" className={`${inputClass} !rounded-none !border-0 !border-b`} />
           <textarea value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} required rows={10} aria-label="Message" className={`${inputClass} !rounded-none !border-0 resize-y`} />
+          {attached.length > 0 && (
+            <ul className="flex flex-wrap gap-2 px-3 pt-2" aria-label="Attachments">
+              {attached.map((a) => (
+                <li key={a.fileName} className="flex items-center gap-1 rounded-full border border-line px-3 py-1 text-xs">
+                  {a.fileName} ({Math.ceil(a.size / 1024)} KB)
+                  <button type="button" aria-label={`Remove ${a.fileName}`} onClick={() => setAttached(attached.filter((x) => x !== a))}>✕</button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex items-center gap-2 p-3">
+            <label className="cursor-pointer rounded-full border border-line px-4 py-2 text-sm font-semibold hover:bg-hover">
+              Attach
+              <input
+                type="file"
+                multiple
+                className="sr-only"
+                aria-label="Attach files"
+                onChange={async (e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  const total = attached.reduce((n, a) => n + a.size, 0) + picked.reduce((n, f) => n + f.size, 0);
+                  if (total > MAX_ATTACHMENT_BYTES) { setError("Attachments can total at most 14 MB."); return; }
+                  try { setAttached([...attached, ...(await Promise.all(picked.map(readAttachment)))]); } catch (err) { setError(messageError(err, "Could not read the file.")); }
+                }}
+              />
+            </label>
             <button type="submit" disabled={sending} className="rounded-full bg-[#0b57d0] px-6 py-2 text-sm font-semibold text-white hover:bg-[#0a4cb8] disabled:opacity-60">
               {sending ? "Sending…" : "Send"}
             </button>

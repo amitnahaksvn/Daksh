@@ -361,8 +361,10 @@ class MailSummary {
     this.subject,
     this.snippet,
     this.unread,
-    this.date,
-  );
+    this.date, {
+    this.starred = false,
+    this.threadId = '',
+  });
   factory MailSummary.fromJson(Map<String, dynamic> j) => MailSummary(
     j['id'] as String,
     (j['from'] as String?) ?? '',
@@ -370,9 +372,11 @@ class MailSummary {
     (j['snippet'] as String?) ?? '',
     j['isUnread'] == true,
     DateTime.tryParse((j['date'] as String?) ?? '')?.toLocal(),
+    starred: j['isStarred'] == true,
+    threadId: (j['threadId'] as String?) ?? '',
   );
-  final String id, from, subject, snippet;
-  final bool unread;
+  final String id, from, subject, snippet, threadId;
+  final bool unread, starred;
   final DateTime? date;
 }
 

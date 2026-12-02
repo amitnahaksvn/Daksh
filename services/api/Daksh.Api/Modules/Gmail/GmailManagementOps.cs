@@ -255,6 +255,12 @@ public static partial class GmailIntegrationModule
         g.MapGet("/action-items", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
             Results.Ok(new { items = await svc.Db.GetCollection<GmailActionItem>("gmailActionItems").Find(i => i.UserId == who.UserId && !i.Done).SortByDescending(i => i.CreatedAtUtc).Limit(100).ToListAsync(ct) })));
 
+        g.MapPost("/action-items/{key}/done", (string key, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var result = await svc.Db.GetCollection<GmailActionItem>("gmailActionItems").UpdateOneAsync(i => i.Key == key && i.UserId == who.UserId, Builders<GmailActionItem>.Update.Set(i => i.Done, true), cancellationToken: ct);
+            return result.MatchedCount > 0 ? Results.NoContent() : Results.NotFound();
+        }));
+
         // ── export & deletion ──────────────────────────────────────────────────────────────────────────
         g.MapGet("/export", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
         {

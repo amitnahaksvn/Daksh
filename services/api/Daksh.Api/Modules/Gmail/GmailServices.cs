@@ -178,7 +178,7 @@ public sealed class GmailServices(IMongoDatabase database, ISecretProtector prot
         return created.RootElement.GetProperty("id").GetString()!;
     }
 
-    public static string BuildMime(string from, string to, string? cc, string subject, string body, string? inReplyTo = null, string? references = null)
+    public static string BuildMime(string from, string to, string? cc, string subject, string body, string? inReplyTo = null, string? references = null, IReadOnlyList<ReadyAttachment>? attachments = null)
     {
         var message = new MimeMessage();
         message.From.Add(MailboxAddress.Parse(from));
@@ -188,7 +188,7 @@ public sealed class GmailServices(IMongoDatabase database, ISecretProtector prot
         if (!string.IsNullOrWhiteSpace(inReplyTo)) message.InReplyTo = inReplyTo;
         if (!string.IsNullOrWhiteSpace(references))
             foreach (var r in references.Split(' ', StringSplitOptions.RemoveEmptyEntries)) message.References.Add(r);
-        message.Body = new TextPart("plain") { Text = body };
+        message.Body = GmailOutgoing.Body(body, attachments);
         return Convert.ToBase64String(Encoding.UTF8.GetBytes(message.ToString())).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 

@@ -4,8 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
+import '../core/links.dart';
 import '../core/providers.dart';
 import '../core/widgets.dart';
+import 'chat_window.dart';
+import 'whatsapp_assistant_screen.dart';
+import 'provider_widgets.dart' show errorText;
+
+export 'chat_window.dart' show ChatWindow;
 
 /// Which chat app a list or window belongs to.
 const _apps = [('telegram', 'Telegram'), ('whatsapp', 'WhatsApp')];
@@ -37,150 +43,182 @@ class ChatsScreen extends StatelessWidget {
       );
 }
 
-class _ChatListView extends ConsumerWidget {
+class _ChatListView extends ConsumerStatefulWidget {
   const _ChatListView({required this.app, required this.label});
   final String app, label;
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) => AsyncBody(
-        value: ref.watch(_chatListProvider(app)),
-        onRetry: () => ref.invalidate(_chatListProvider(app)),
-        builder: (list) {
-          if (list.connectionId == null) {
-            return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('$label is not connected. Connect it from the web app.', textAlign: TextAlign.center)));
-          }
-          if (list.chats.isEmpty) return const Center(child: Text('No chats yet.'));
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(_chatListProvider(app)),
-            child: ListView.separated(
-              itemCount: list.chats.length,
-              separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
-              itemBuilder: (context, i) {
-                final c = list.chats[i];
-                return ListTile(
-                  leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.person)),
-                  title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(c.preview, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: c.unread > 0 ? Badge(label: Text('${c.unread}')) : null,
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatWindow(app: app, connectionId: list.connectionId!, chat: c))),
-                );
-              },
-            ),
-          );
-        },
-      );
+  ConsumerState<_ChatListView> createState() => _ChatListViewState();
 }
 
-/// One chat: the messages and a box to write in.
-class ChatWindow extends ConsumerStatefulWidget {
-  const ChatWindow({super.key, required this.app, required this.connectionId, required this.chat});
-  final String app, connectionId;
-  final ChatSummary chat;
-  @override
-  ConsumerState<ChatWindow> createState() => _ChatWindowState();
-}
-
-class _ChatWindowState extends ConsumerState<ChatWindow> {
-  final _text = TextEditingController();
-  List<ChatMessage>? _messages;
-  String? _error;
-  bool _sending = false;
-  Timer? _poll;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
-  }
+class _ChatListViewState extends ConsumerState<_ChatListView> {
+  bool _showArchived = false;
+  final _search = TextEditingController();
+  List<ChatHit>? _hits;
 
   @override
   void dispose() {
-    _poll?.cancel();
-    _text.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  void _say(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Future<void> _find(String q, _ChatList list) async {
+    if (q.trim().length < 2) return setState(() => _hits = null);
     try {
-      final m = await ref.read(apiProvider).chatMessages(widget.app, widget.connectionId, widget.chat.chatId);
-      if (mounted) setState(() { _messages = m; _error = null; });
+      final h = await ref.read(apiProvider).chatSearch(widget.app, list.connectionId!, q.trim());
+      if (mounted) setState(() => _hits = h);
     } catch (e) {
-      if (mounted && _messages == null) setState(() => _error = e.toString());
+      _say(errorText(e));
     }
   }
 
-  Future<void> _send() async {
-    final t = _text.text.trim();
-    if (t.isEmpty || _sending) return;
-    setState(() => _sending = true);
+  void _open(_ChatList list, ChatSummary c) => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => ChatWindow(app: widget.app, connectionId: list.connectionId!, chat: c, others: list.chats)))
+      .then((_) => ref.invalidate(_chatListProvider(widget.app)));
+
+  Future<void> _prefs(_ChatList list, ChatSummary c, {bool? pinned, bool? archived, int? mute}) async {
     try {
-      await ref.read(apiProvider).sendChatMessage(widget.app, widget.connectionId, widget.chat.chatId, t);
-      _text.clear();
-      await _load();
+      await ref.read(apiProvider).chatPrefs(widget.app, list.connectionId!, c.chatId, pinned: pinned, archived: archived, muteHours: mute);
+      ref.invalidate(_chatListProvider(widget.app));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
-    } finally {
-      if (mounted) setState(() => _sending = false);
+      _say(errorText(e));
+    }
+  }
+
+  Future<void> _chatMenu(_ChatList list, ChatSummary c) async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: Icon(c.pinned ? Icons.push_pin : Icons.push_pin_outlined), title: Text(c.pinned ? 'Unpin' : 'Pin'), onTap: () => Navigator.pop(ctx, 'pin')),
+          ListTile(leading: const Icon(Icons.archive_outlined), title: Text(c.archived ? 'Unarchive' : 'Archive'), onTap: () => Navigator.pop(ctx, 'archive')),
+          ListTile(leading: Icon(c.muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined), title: Text(c.muted ? 'Unmute' : 'Mute for a week'), onTap: () => Navigator.pop(ctx, 'mute')),
+        ]),
+      ),
+    );
+    if (v == null) return;
+    switch (v) {
+      case 'pin':
+        await _prefs(list, c, pinned: !c.pinned);
+      case 'archive':
+        await _prefs(list, c, archived: !c.archived);
+      case 'mute':
+        await _prefs(list, c, mute: c.muted ? 0 : 24 * 7);
+    }
+  }
+
+  Future<void> _newChat(_ChatList list) async {
+    final to = TextEditingController(), text = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('New WhatsApp chat'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: to, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number with country code')),
+          TextField(controller: text, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Message')),
+        ]),
+        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Send'))],
+      ),
+    );
+    if (ok != true || to.text.trim().isEmpty || text.text.trim().isEmpty) return;
+    try {
+      await ref.read(apiProvider).whatsappSendNew(list.connectionId!, to.text.replaceAll(RegExp(r'[^0-9]'), ''), text.text.trim());
+      _say('Sent.');
+      ref.invalidate(_chatListProvider(widget.app));
+    } catch (e) {
+      _say(errorText(e));
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final messages = _messages;
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.chat.name, overflow: TextOverflow.ellipsis)),
-      body: Column(children: [
-        Expanded(
-          child: messages == null
-              ? Center(child: _error != null ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!)) : const CircularProgressIndicator())
-              : messages.isEmpty
-                  ? const Center(child: Text('No messages yet.'))
-                  : ListView.builder(
-                      reverse: true,
-                      padding: const EdgeInsets.all(12),
-                      itemCount: messages.length,
-                      itemBuilder: (_, i) {
-                        final m = messages[messages.length - 1 - i];
-                        return Align(
-                          alignment: m.fromMe ? Alignment.centerRight : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(vertical: 3),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-                            decoration: BoxDecoration(color: m.fromMe ? scheme.primaryContainer : scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(16)),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              if (!m.fromMe && widget.chat.isGroup && m.sender != null) Text(m.sender!, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: scheme.primary)),
-                              Text(m.text.isEmpty ? '(media)' : m.text),
-                              if (m.at != null) Text(TimeOfDay.fromDateTime(m.at!).format(context), style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant)),
-                            ]),
-                          ),
-                        );
-                      },
-                    ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _text,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                  decoration: InputDecoration(hintText: 'Write a message…', isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(24))),
-                ),
+  Widget build(BuildContext context) => AsyncBody(
+        value: ref.watch(_chatListProvider(widget.app)),
+        onRetry: () => ref.invalidate(_chatListProvider(widget.app)),
+        builder: (list) {
+          if (list.connectionId == null) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('${widget.label} is not connected. Connecting needs a QR scan from another device, so do it on the web.', textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(onPressed: () => ref.read(linkOpenerProvider)('$webUrl/apps/${widget.app}'), child: const Text('Open the web app')),
+                ]),
               ),
-              const SizedBox(width: 8),
-              IconButton.filled(onPressed: _sending ? null : _send, icon: const Icon(Icons.send), tooltip: 'Send'),
+            );
+          }
+          final visible = [for (final c in list.chats) if (c.archived == _showArchived) c]..sort((a, b) => (b.pinned ? 1 : 0).compareTo(a.pinned ? 1 : 0));
+          final archivedCount = list.chats.where((c) => c.archived).length;
+          return Scaffold(
+            floatingActionButton: widget.app == 'whatsapp' ? FloatingActionButton(tooltip: 'New chat', onPressed: () => _newChat(list), child: const Icon(Icons.chat)) : null,
+            body: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Row(children: [
+                  Expanded(child: TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  decoration: const InputDecoration(hintText: 'Search messages', prefixIcon: Icon(Icons.search), border: OutlineInputBorder(), isDense: true),
+                  onSubmitted: (q) => _find(q, list),
+                  onChanged: (q) {
+                    if (q.isEmpty) setState(() => _hits = null);
+                  },
+                )),
+                  if (widget.app == 'whatsapp')
+                    IconButton(
+                      tooltip: 'WhatsApp assistant',
+                      icon: const Icon(Icons.smart_toy_outlined),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WhatsAppAssistantScreen(connectionId: list.connectionId!))),
+                    ),
+                ]),
+              ),
+              if (_hits == null && archivedCount > 0)
+                SwitchListTile(dense: true, title: Text('Archived ($archivedCount)'), value: _showArchived, onChanged: (v) => setState(() => _showArchived = v)),
+              Expanded(
+                child: _hits != null
+                    ? (_hits!.isEmpty
+                        ? const Center(child: Text('No messages found.'))
+                        : ListView(children: [
+                            for (final h in _hits!)
+                              ListTile(
+                                title: Text(h.chatName ?? h.chatId, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text('${h.fromMe ? 'You: ' : ''}${h.text}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                                onTap: () {
+                                  final c = list.chats.where((x) => x.chatId == h.chatId).firstOrNull ?? ChatSummary(h.chatId, h.chatName ?? h.chatId, h.chatId.endsWith('@g.us'), '', 0);
+                                  _open(list, c);
+                                },
+                              ),
+                          ]))
+                    : visible.isEmpty
+                        ? Center(child: Text(_showArchived ? 'No archived chats.' : 'No chats yet.'))
+                        : RefreshIndicator(
+                            onRefresh: () async => ref.invalidate(_chatListProvider(widget.app)),
+                            child: ListView.separated(
+                              itemCount: visible.length,
+                              separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
+                              itemBuilder: (context, i) {
+                                final c = visible[i];
+                                return ListTile(
+                                  leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.person)),
+                                  title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  subtitle: Text(c.preview, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    if (c.pinned) const Icon(Icons.push_pin, size: 16),
+                                    if (c.muted) const Icon(Icons.notifications_off, size: 16),
+                                    if (c.unread > 0) Padding(padding: const EdgeInsets.only(left: 6), child: Badge(label: Text('${c.unread}'))),
+                                  ]),
+                                  onTap: () => _open(list, c),
+                                  onLongPress: () => _chatMenu(list, c),
+                                );
+                              },
+                            ),
+                          ),
+              ),
             ]),
-          ),
-        ),
-      ]),
-    );
-  }
+          );
+        },
+      );
 }

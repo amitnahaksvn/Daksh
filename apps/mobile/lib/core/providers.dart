@@ -108,3 +108,13 @@ final mailProvider = FutureProvider.autoDispose.family<MailPage, String>(
 
 /// Opens web addresses (sign-in pages, links in a list). Replaced in tests.
 final linkOpenerProvider = Provider<LinkOpener>((ref) => openLink);
+
+final gmailLabelsProvider = FutureProvider.autoDispose<List<GmailLabel>>(
+  (ref) => ref.watch(apiProvider).gmailLabels(),
+);
+final gmailSavedSearchesProvider = FutureProvider.autoDispose<List<SavedSearch>>(
+  (ref) => ref.watch(apiProvider).gmailSavedSearches(),
+);
+final gmailDraftsProvider = FutureProvider.autoDispose<List<MailDraft>>(
+  (ref) => ref.watch(apiProvider).gmailDrafts(),
+);

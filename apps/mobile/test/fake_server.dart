@@ -20,7 +20,7 @@ class FakeServer {
           if (handler == null) return http.Response(jsonEncode({'title': 'Not found: $key'}), 404);
           final body = handler(req);
           if (body is http.Response) return body;
-          return http.Response(body == null ? '' : jsonEncode(body), 200);
+          return http.Response(body == null ? '' : jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
         }),
       );
 
