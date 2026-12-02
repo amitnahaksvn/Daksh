@@ -25,6 +25,9 @@ jobs:
       - run: dotnet restore Daksh.sln
       - run: dotnet build Daksh.sln --no-restore -c Release
       - run: dotnet test Daksh.sln --no-build -c Release
+      # The Connectors module must stay at 95% line coverage (unit and Mongo-backed integration tests together).
+      - run: dotnet test tests/api/Daksh.Api.Tests --no-build -c Release --filter "FullyQualifiedName~Connector" --collect:"XPlat Code Coverage" --results-directory coverage
+      - run: python3 scripts/check_coverage.py coverage ConnectorsModule.cs 95
 
   web:
     runs-on: ubuntu-latest
@@ -37,6 +40,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:coverage
       - run: npm run build
 
   desktop:
