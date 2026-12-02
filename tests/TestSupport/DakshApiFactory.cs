@@ -1,5 +1,7 @@
+using Daksh.Api.Auth;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Daksh.TestSupport;
 
@@ -14,12 +16,21 @@ public sealed class DakshApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:Mode", "Development");
         builder.UseSetting("Mongo:ConnectionString", "mongodb://localhost:27017");
         builder.UseSetting("Mongo:Database", "daksh-test");
+        builder.UseSetting("Connectors:Worker", "false");
+        // Per-user endpoints require a self-issued session token (see AuthSetup.UserScheme), so give the API a signing key and mint tokens in ClientFor.
+        builder.UseSetting("Auth:Jwt:SigningKey", "and0LXNpZ25pbmcta2V5LWZvci10ZXN0cy1vbmx5LTAxMjM0NTY3ODk=");
+        builder.UseSetting("Auth:Jwt:Issuer", "daksh-test");
+        builder.UseSetting("Auth:Jwt:Audience", "daksh-test");
+        // The API refuses to start without an encryption key for stored sign-ins. This one is for tests only (32 bytes, base64).
+        builder.UseSetting("Security:Encryption:ActiveKeyId", "test");
+        builder.UseSetting("Security:Encryption:Keys:test", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
     }
 
     public HttpClient ClientFor(string user)
     {
         var c = CreateClient();
         c.DefaultRequestHeaders.Add("X-Dev-User", user);
+        c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Services.GetRequiredService<UserTokenService>().CreateAccessToken(user, $"{user}@test.local").Token);
         return c;
     }
 }

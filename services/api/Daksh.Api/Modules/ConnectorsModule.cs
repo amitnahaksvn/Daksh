@@ -186,7 +186,7 @@ public sealed class ConnectorAutomationWorker(IMongoDatabase db, ISecretProtecto
         }
     }
 
-    private async Task RunDueAsync(CancellationToken ct)
+    public async Task RunDueAsync(CancellationToken ct)
     {
         var col = db.GetCollection<ConnectorAutomation>("connectorAutomations");
         for (var n = 0; n < 25; n++)
