@@ -694,7 +694,7 @@ export const api = {
     return apiFetch<GmailMessagePage>(`/api/integrations/gmail/messages?${params.toString()}`);
   },
   gmailMessage: (id: string) => apiFetch<GmailMessage>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}`),
-  sendGmailMessage: (message: { to: string; subject: string; body: string }) =>
+  sendGmailMessage: (message: { to: string; subject: string; body: string; attachments?: { fileName: string; mimeType: string; data: string }[] }) =>
     apiFetch<{ messageId: string | null }>("/api/integrations/gmail/messages", json(message)),
   connectTelegram: () => apiFetch<ConnectResponse>("/api/integrations/telegram/connect", { method: "POST" }),
   telegramState: (connectionId: string) => apiFetch<TelegramLoginState>(`/api/integrations/telegram/${connectionId}/state`),
