@@ -5,6 +5,8 @@ import 'package:logging/logging.dart';
 
 import 'app_models.dart';
 
+part 'gmail_api.dart';
+
 /// Base URL of the Daksh API. Override with --dart-define=API_URL=...
 /// (Android emulators reach the host machine at 10.0.2.2). Defaults to the hosted API.
 const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://daksh-api.salmonmushroom-0ed2f93e.centralindia.azurecontainerapps.io');
