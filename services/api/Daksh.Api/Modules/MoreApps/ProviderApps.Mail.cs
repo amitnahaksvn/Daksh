@@ -34,6 +34,8 @@ public static partial class ProviderApps
         Teams(), GoogleChat(), Signal(), Line(), Messenger(), InstagramMessaging(), IMessage(), Matrix(), Mattermost(), Feishu(), Twitch(), TwilioSms(), A2a(), Irc(), NextcloudTalk(), Nostr(), SynologyChat(),
         // Batch 6: everyday tools
         Todoist(), Trello(), Asana(), ClickUp(), Linear(), GoogleTasks(), Strava(), Hardcover(), Readwise(), Plex(), Splitwise(), Wise(), Kite(), Etsy(), HubSpot(),
+        // WhatsApp Business (Meta Cloud API)
+        WhatsAppBusiness(),
     ];
     private static IReadOnlyList<ProviderApp>? _all;
 

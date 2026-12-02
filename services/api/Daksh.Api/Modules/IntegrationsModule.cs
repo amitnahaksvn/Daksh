@@ -448,6 +448,7 @@ public static class IntegrationsModule
             ("zerodha-kite", "Zerodha Kite", "mono:ZK", "#387ED1", "Payments", false),
             ("etsy", "Etsy", "mono:ET", "#F1641E", "Commerce", false),
             ("hubspot", "HubSpot", "mono:HS", "#FF7A59", "CRM", false),
+            ("whatsapp-business", "WhatsApp Business", "SiWhatsapp", "#128C7E", "Messaging", false),
             ("tlon", "Tlon", "mono:TL", "#000000", "Messaging", false),
             ("webchat", "WebChat", "mono:WC", "#64748B", "Messaging", false),
             ("apple-notes", "Apple Notes", "mono:AN", "#FFCC00", "Knowledge", false),
