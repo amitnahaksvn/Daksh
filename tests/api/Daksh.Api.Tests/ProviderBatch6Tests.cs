@@ -35,7 +35,7 @@ public class ProviderBatch6Tests
     {
         string[] keys = ["todoist", "trello", "asana", "clickup", "linear", "google-tasks", "strava", "hardcover", "readwise", "plex", "splitwise", "wise", "zerodha-kite", "etsy", "hubspot"];
         foreach (var k in keys) Assert.NotNull(ProviderApps.All.SingleOrDefault(a => a.Key == k));
-        foreach (var k in new[] { "strava", "hardcover", "readwise", "plex", "wise", "zerodha-kite", "etsy" }) { var a = ProviderApps.Get(k); Assert.False(a.HasWrite); Assert.Empty(a.Actions); }
+        foreach (var k in new[] { "hardcover", "wise", "zerodha-kite", "etsy" }) { var a = ProviderApps.Get(k); Assert.False(a.HasWrite); Assert.Empty(a.Actions); }
     }
 
     [Fact]
@@ -187,5 +187,31 @@ public class ProviderBatch6Tests
         await Run(c, "contact", ("email", "a@b.co"), ("firstname", "A"), ("lastname", ""));
         Assert.Single(h.Seen);
         await Assert.ThrowsAsync<AppException>(() => Run(c, "contact", ("email", "nope"), ("firstname", ""), ("lastname", "")));
+    }
+
+    [Fact]
+    public async Task Readwise_saves_a_web_address_and_a_highlight_and_Plex_scans_a_library_and_Strava_updates_an_activity()
+    {
+        var h = new Handler(_ => Json("{}"));
+        var rw = Ctx("readwise", h, new() { ["token"] = "abc" });
+        await Run(rw, "save", ("url", "https://example.com/a"), ("tags", "work, later"));
+        Assert.Equal("https://readwise.io/api/v3/save/", h.Seen[0].Request.RequestUri!.ToString());
+        Assert.Equal("Token abc", h.Seen[0].Request.Headers.GetValues("Authorization").Single());
+        Assert.Equal("work,later", string.Join(",", JsonDocument.Parse(h.Seen[0].Body).RootElement.GetProperty("tags").EnumerateArray().Select(t => t.GetString())));
+        await Assert.ThrowsAsync<AppException>(() => Run(rw, "save", ("url", "javascript:alert(1)"), ("tags", "")));
+        await Run(rw, "highlight", ("text", "Hello"), ("title", ""), ("author", ""));
+        Assert.Equal("Hello", JsonDocument.Parse(h.Seen[^1].Body).RootElement.GetProperty("highlights")[0].GetProperty("text").GetString());
+
+        var plex = Ctx("plex", h, new() { ["url"] = "http://10.0.0.5:32400", ["token"] = "PT" });
+        await Run(plex, "scan", ("library", "3"));
+        Assert.EndsWith("/library/sections/3/refresh", h.Seen[^1].Request.RequestUri!.AbsolutePath);
+        await Assert.ThrowsAsync<AppException>(() => Run(plex, "scan", ("library", "../x")));
+
+        var strava = Ctx("strava", h, token: "T", accountId: "123");
+        await Run(strava, "update", ("activity", "99"), ("name", "Morning run"), ("description", ""));
+        Assert.Equal(HttpMethod.Put, h.Seen[^1].Request.Method);
+        Assert.EndsWith("/activities/99", h.Seen[^1].Request.RequestUri!.AbsolutePath);
+        Assert.Equal("Morning run", JsonDocument.Parse(h.Seen[^1].Body).RootElement.GetProperty("name").GetString());
+        await Assert.ThrowsAsync<AppException>(() => Run(strava, "update", ("activity", "99"), ("name", ""), ("description", "")));
     }
 }

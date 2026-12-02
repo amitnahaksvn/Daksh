@@ -243,12 +243,12 @@ public static partial class ProviderApps
     private static ProviderApp Strava() => new()
     {
         Key = "strava", Name = "Strava", Icon = "mono:ST", Color = "#FC4C02", Account = "Runs, rides and weekly totals",
-        ConnectTitle = "Connect Strava", ConnectLabel = "Continue with Strava", ConnectBlurb = "Sign in with Strava and Daksha shows your recent activities and totals. Read-only.",
-        WriteLabel = "Full access", WriteHint = "Daksha only reads.", Auth = AuthKind.OAuth, HasWrite = false, SetupDoc = "Amit.md#strava",
+        ConnectTitle = "Connect Strava", ConnectLabel = "Continue with Strava", ConnectBlurb = "Sign in with Strava and Daksha shows your recent activities and totals.",
+        WriteLabel = "Allow Daksh to edit activities", WriteHint = "Full access lets Daksha rename an activity and change its description.", Auth = AuthKind.OAuth, WriteNeedsSignIn = true, SetupDoc = "Amit.md#strava",
         Ask = Rx("strava|runs?|running|rides?|cycling|workouts?|activities"),
         Setup = ["strava.com/settings/api → create an app. Set **Authorization Callback Domain** to your API's domain. Copy the Client ID and Client Secret."],
         Notes = "Strava limits each app to 100 requests per 15 minutes and 1,000 per day.",
-        OAuth = new() { Section = "Strava", AuthUrl = "https://www.strava.com/oauth/authorize", TokenUrl = "https://www.strava.com/oauth/token", ScopeSeparator = ",", ReadScopes = ["read", "activity:read"], AuthExtra = new() { ["approval_prompt"] = "auto" } },
+        OAuth = new() { Section = "Strava", AuthUrl = "https://www.strava.com/oauth/authorize", TokenUrl = "https://www.strava.com/oauth/token", ScopeSeparator = ",", ReadScopes = ["read", "activity:read"], WriteScopes = ["activity:write"], AuthExtra = new() { ["approval_prompt"] = "auto" } },
         Profile = async c => { using var d = await c.GetAsync(StravaApi + "athlete"); return new ProfileInfo(J.S(d.RootElement, "id") ?? "", J.T(d.RootElement, "{firstname} {lastname}") is { Length: > 0 } n ? n : "Strava athlete"); },
         Views =
         [
@@ -257,6 +257,13 @@ public static partial class ProviderApps
             new ViewSpec { Id = "totals", Label = "Totals", Dashboard = true, Load = async (c, _) => { using var d = await c.GetAsync(StravaApi + $"athletes/{J.E(c.Account.AccountId)}/stats");
                 AppItem T(string label, string path) => new(path, label, $"{J.S(d.RootElement, path + ".count") ?? "0"} activities · {(double.TryParse(J.S(d.RootElement, path + ".elapsed_time"), CultureInfo.InvariantCulture, out var s) ? (int)(s / 3600) : 0)} h", null, $"{(double.TryParse(J.S(d.RootElement, path + ".distance"), CultureInfo.InvariantCulture, out var m) ? (m / 1000).ToString("0", CultureInfo.InvariantCulture) : "0")} km");
                 return [T("Runs this year", "ytd_run_totals"), T("Rides this year", "ytd_ride_totals"), T("Runs, last 4 weeks", "recent_run_totals"), T("Rides, last 4 weeks", "recent_ride_totals")]; } },
+        ],
+        Actions =
+        [
+            new ActionSpec { Id = "update", Label = "Rename or describe an activity", Hint = "Only the fields you fill in are changed.", Inputs = [new("activity", "Activity", "select-view", null, true, null, "activities"), F("name", "New name", required: false), F("description", "Description", "textarea", required: false)],
+                Run = async (c, i) => { if (!NumericId.IsMatch(i["activity"])) throw new AppException(400, "Choose an activity."); if (i["name"].Length == 0 && i["description"].Length == 0) throw new AppException(400, "Enter a new name or a description.");
+                    var body = new Dictionary<string, string>(); if (i["name"].Length > 0) body["name"] = i["name"]; if (i["description"].Length > 0) body["description"] = i["description"];
+                    using var _ = await c.JsonAsync(HttpMethod.Put, StravaApi + $"activities/{i["activity"]}", body); return new ActionResult("Activity updated.", $"https://www.strava.com/activities/{i["activity"]}"); } },
         ],
     };
 
@@ -300,7 +307,7 @@ public static partial class ProviderApps
     {
         Key = "readwise", Name = "Readwise", Icon = "mono:RW", Color = "#F5C400", Account = "Your highlights",
         ConnectTitle = "Connect Readwise", ConnectLabel = "Connect Readwise", ConnectBlurb = "Copy your access token from readwise.io/access_token and paste it here.",
-        WriteLabel = "Full access", WriteHint = "Daksha only reads.", Auth = AuthKind.Credentials, HasWrite = false, SetupDoc = "Amit.md#readwise",
+        WriteLabel = "Allow Daksh to save to Readwise", WriteHint = "Full access lets Daksha save articles to Reader and add highlights.", Auth = AuthKind.Credentials, WriteNeedsSignIn = false, SetupDoc = "Amit.md#readwise",
         Ask = Rx("readwise|highlights?|daily review"),
         NoBearer = true, Decorate = HeaderFromCred("Authorization", "token", "Token "),
         Setup = ["Nothing to set on the server. Each person copies their **access token** from readwise.io/access_token."],
@@ -314,6 +321,16 @@ public static partial class ProviderApps
             new ViewSpec { Id = "books", Label = "Sources", Load = async (c, _) => { using var d = await c.GetAsync(RwApi + "books/?page_size=25");
                 return J.Items(d.RootElement, "results", b => new AppItem(J.S(b, "id") ?? "", J.S(b, "title") ?? "Source", $"{J.S(b, "author")} · {J.S(b, "num_highlights")} highlights", J.S(b, "source_url"), J.S(b, "category"))); } },
         ],
+        Actions =
+        [
+            new ActionSpec { Id = "save", Label = "Save an article to Reader", Inputs = [F("url", "Address", "url", "https://example.com/article"), F("tags", "Tags", placeholder: "read-later, work", required: false)],
+                Run = async (c, i) => { if (!Uri.TryCreate(i["url"], UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new AppException(400, "Enter a web address starting with http:// or https://");
+                    var tags = i["tags"].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Take(10).ToArray();
+                    using var d = await c.PostAsync("https://readwise.io/api/v3/save/", tags.Length == 0 ? new { url = u.ToString() } : new { url = u.ToString(), tags }); return new ActionResult("Saved to Reader.", J.S(d.RootElement, "url")); } },
+            new ActionSpec { Id = "highlight", Label = "Add a highlight", Inputs = [F("text", "Highlight", "textarea"), F("title", "Book or article", required: false), F("author", "Author", required: false)],
+                Run = async (c, i) => { if (i["text"].Length > 8191) throw new AppException(400, "A highlight can be at most 8,191 characters.");
+                    using var _ = await c.PostAsync(RwApi + "highlights/", new { highlights = new[] { new { text = i["text"], title = i["title"].Length > 0 ? i["title"] : null, author = i["author"].Length > 0 ? i["author"] : null, source_type = "daksh" } } }); return new ActionResult("Highlight added."); } },
+        ],
     };
 
     // ============================================================================================
@@ -323,7 +340,7 @@ public static partial class ProviderApps
     {
         Key = "plex", Name = "Plex", Icon = "mono:PX", Color = "#E5A00D", Account = "What is playing and recently added",
         ConnectTitle = "Connect Plex", ConnectLabel = "Connect Plex", ConnectBlurb = "Enter the address of your Plex server and your Plex token. Daksha shows what is playing and what was added recently.",
-        WriteLabel = "Full access", WriteHint = "Daksha only reads.", Auth = AuthKind.Credentials, HasWrite = false, SetupDoc = "Amit.md#plex",
+        WriteLabel = "Allow Daksh to scan libraries", WriteHint = "Full access lets Daksha ask Plex to look for new files in a library.", Auth = AuthKind.Credentials, WriteNeedsSignIn = false, SetupDoc = "Amit.md#plex",
         Ask = Rx("plex|now playing|recently added|movies?|tv shows?"),
         NoBearer = true, Decorate = (r, c) => { r.Headers.TryAddWithoutValidation("X-Plex-Token", c.Cred.GetValueOrDefault("token")); r.Headers.Accept.ParseAdd("application/json"); },
         Setup = ["Nothing to set on the server. Each person enters their Plex server address (`http://192.168.1.10:32400`) and a **Plex token** (in Plex Web, open any item → Get Info → View XML; the token is in the address). The Daksha server must be able to reach the Plex server."],
@@ -341,6 +358,11 @@ public static partial class ProviderApps
                 return J.Items(d.RootElement, "MediaContainer.Metadata", m => new AppItem(J.S(m, "ratingKey") ?? "", J.First(m, "grandparentTitle", "title") ?? "Media", $"{J.S(m, "type")} · {J.S(m, "year")} · added {J.When(J.S(m, "addedAt"))}")); } },
             new ViewSpec { Id = "libraries", Label = "Libraries", Load = async (c, _) => { using var d = await c.GetAsync(c.Cred["url"] + "/library/sections");
                 return J.Items(d.RootElement, "MediaContainer.Directory", l => new AppItem(J.S(l, "key") ?? "", J.S(l, "title") ?? "Library", J.S(l, "type"))); } },
+        ],
+        Actions =
+        [
+            new ActionSpec { Id = "scan", Label = "Scan a library for new files", Inputs = [new("library", "Library", "select-view", null, true, null, "libraries")],
+                Run = async (c, i) => { if (!NumericId.IsMatch(i["library"])) throw new AppException(400, "Choose a library."); using var _ = await c.GetAsync(c.Cred["url"] + $"/library/sections/{i["library"]}/refresh"); return new ActionResult("Scan started."); } },
         ],
     };
 
