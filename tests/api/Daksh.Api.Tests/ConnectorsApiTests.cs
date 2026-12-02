@@ -320,6 +320,7 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     [Fact]
     public async Task The_worker_runs_what_is_due_moves_the_next_run_on_and_leaves_the_rest_alone()
     {
+        await Autos.DeleteManyAsync(_ => true); // the worker runs everything that is due, so start from an empty collection
         var user = NewUser(); await Connect(user);
         var due = Seed(user, x => { x.Frequency = "hourly"; x.Minute = 0; });
         var later = Seed(user, x => x.NextRunUtc = DateTime.UtcNow.AddHours(5));
@@ -336,6 +337,7 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     [Fact]
     public async Task Two_workers_never_run_the_same_automation_twice()
     {
+        await Autos.DeleteManyAsync(_ => true); // the worker runs everything that is due, so start from an empty collection
         var user = NewUser(); await Connect(user);
         Seed(user);
         await Task.WhenAll(Worker().RunDueAsync(CancellationToken.None), Worker().RunDueAsync(CancellationToken.None), Worker().RunDueAsync(CancellationToken.None));
@@ -345,6 +347,7 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     [Fact]
     public async Task The_worker_loop_runs_a_pass_at_start_and_stops_cleanly()
     {
+        await Autos.DeleteManyAsync(_ => true); // the worker runs everything that is due, so start from an empty collection
         var user = NewUser(); await Connect(user);
         var a = Seed(user);
         var worker = Worker();
@@ -365,6 +368,7 @@ public class ConnectorsApiTests : IClassFixture<DakshApiFactory>
     [Fact]
     public async Task A_cancelled_pass_is_not_an_automation_failure()
     {
+        await Autos.DeleteManyAsync(_ => true); // the worker runs everything that is due, so start from an empty collection
         var user = NewUser(); await Connect(user);
         var a = Seed(user);
         using var cts = new CancellationTokenSource();
