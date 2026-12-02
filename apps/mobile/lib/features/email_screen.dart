@@ -7,6 +7,7 @@ import '../core/providers.dart';
 import '../core/widgets.dart';
 import 'mail_compose_screen.dart';
 import 'mail_thread_screen.dart';
+import 'mail_tools_screen.dart';
 import 'provider_widgets.dart';
 
 const _filters = [
@@ -114,10 +115,16 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
                       icon: const Icon(Icons.bookmark_add_outlined),
                       onPressed: () => _saveSearch(_search.text.trim()),
                     ),
-                  IconButton(
+                  PopupMenuButton<String>(
                     tooltip: 'Mail settings',
                     icon: const Icon(Icons.tune),
-                    onPressed: () => showMailSettings(context, ref),
+                    onSelected: (v) => v == 'tools'
+                        ? Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MailToolsScreen()))
+                        : showMailSettings(context, ref),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'tools', child: Text('Mail tools')),
+                      PopupMenuItem(value: 'vacation', child: Text('Out-of-office reply')),
+                    ],
                   ),
                 ]),
                 border: const OutlineInputBorder(),

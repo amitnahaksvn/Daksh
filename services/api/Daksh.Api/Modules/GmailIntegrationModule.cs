@@ -32,7 +32,7 @@ public sealed class GmailUserSettings
     public DateTime UpdatedAtUtc { get; set; }
 }
 public sealed record GmailMessagePage(IReadOnlyList<GmailMessageSummary> Messages, string? NextPageToken);
-public sealed record SendGmailMessageRequest(string? To, string? Subject, string? Body);
+public sealed record SendGmailMessageRequest(string? To, string? Subject, string? Body, List<OutgoingAttachment>? Attachments = null);
 
 public sealed class GmailOAuthAttempt
 {
@@ -509,7 +509,9 @@ public static partial class GmailIntegrationModule
             message.Subject = request.Subject.Trim();
             var signature = (await LoadSettingsAsync(db, who.UserId, ct)).Signature;
             var text = string.IsNullOrWhiteSpace(signature) ? request.Body : $"{request.Body}\r\n\r\n-- \r\n{signature}";
-            message.Body = new TextPart("plain") { Text = text };
+            var (files, fileError) = GmailOutgoing.Prepare(request.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            message.Body = GmailOutgoing.Body(text, files);
             var raw = Base64Url(Encoding.UTF8.GetBytes(message.ToString()));
 
             using var sent = await GmailApiForAsync(who.UserId, context.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw }, db, protector, config, clients, ct);

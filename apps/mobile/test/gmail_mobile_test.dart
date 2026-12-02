@@ -64,6 +64,19 @@ void main() {
       expect(s.bodyOf(s.where('PUT', '$_gm/account-settings/vacation').single)['restrictToContacts'], isTrue);
     });
 
+    test('attachments are sent base64 with send, reply and forward', () async {
+      final s = _server();
+      final f = [OutFile('a.txt', [104, 105])];
+      await s.api.gmailSend('raj@x.co', 'Hi', 'Body', attachments: f);
+      await s.api.gmailReply('m2', 'Hi', attachments: f);
+      await s.api.gmailForward('m2', 'raj@x.co', 'FYI', includeAttachments: true, attachments: f);
+      for (final path in ['$_gm/messages', '$_gm/messages/m2/reply', '$_gm/messages/m2/forward']) {
+        final att = s.bodyOf(s.where('POST', path).single)['attachments'] as List;
+        expect(att.single['fileName'], 'a.txt');
+      }
+      expect(s.bodyOf(s.where('POST', '$_gm/messages/m2/forward').single)['includeAttachments'], isTrue);
+    });
+
     test('a thread parses every message and a permanent delete asks for confirmation', () async {
       final s = _server();
       final t = await s.api.gmailThread('t1');

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,18 +12,6 @@ import '../core/providers.dart';
 import 'provider_widgets.dart';
 
 const _reactions = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-
-/// Lets tests (and platforms with no file chooser) hand over a file without the system picker.
-typedef FilePick = Future<({List<int> bytes, String name})?> Function();
-
-Future<({List<int> bytes, String name})?> pickFileFromDevice() async {
-  final files = await FilePicker.pickFiles();
-  if (files.isEmpty) return null;
-  final f = files.first;
-  return (bytes: await f.readAsBytes(), name: f.name);
-}
-
-final filePickerProvider = Provider<FilePick>((ref) => pickFileFromDevice);
 
 /// One chat: messages with replies, reactions, media and read state, plus everything you can do to a message and to the chat.
 class ChatWindow extends ConsumerStatefulWidget {

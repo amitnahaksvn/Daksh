@@ -9,9 +9,9 @@ using MongoDB.Driver;
 namespace Daksh.Api.Modules;
 
 public sealed record UpdateGmailAccountRequest(string? Nickname, bool? Enabled, bool? IsDefault);
-public sealed record ComposeRequest(string? To, string? Cc, string? Subject, string? Body, string? ThreadId);
-public sealed record ReplyRequest(string? Body, bool ReplyAll, bool Send);
-public sealed record ForwardRequest(string? To, string? Note);
+public sealed record ComposeRequest(string? To, string? Cc, string? Subject, string? Body, string? ThreadId, List<OutgoingAttachment>? Attachments = null);
+public sealed record ReplyRequest(string? Body, bool ReplyAll, bool Send, List<OutgoingAttachment>? Attachments = null);
+public sealed record ForwardRequest(string? To, string? Note, bool IncludeAttachments = false, List<OutgoingAttachment>? Attachments = null);
 public sealed record ModifyLabelsRequest(string[]? Add, string[]? Remove);
 public sealed record LabelRequest(string? Name);
 public sealed record FilterRequest(string? From, string? To, string? Subject, string? Query, bool? HasAttachment, string[]? AddLabels, string[]? RemoveLabels, bool Archive, bool MarkRead, bool Star, string? ForwardTo);
@@ -169,7 +169,9 @@ public static partial class GmailIntegrationModule
             var (inReplyTo, refs, subject) = GmailServices.ReplyHeaders(original);
             var to = string.IsNullOrWhiteSpace(original.Header("Reply-To")) ? original.Header("From") : original.Header("Reply-To");
             var cc = r.ReplyAll ? string.Join(", ", new[] { original.Header("To"), original.Header("Cc") }.Where(x => x.Length > 0)) : null;
-            var raw = GmailServices.BuildMime(auth.Account.Email, to, RemoveSelf(cc, auth.Account.Email), subject, body, inReplyTo, refs);
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, to, RemoveSelf(cc, auth.Account.Email), subject, body, inReplyTo, refs, files);
             using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw, threadId = original.ThreadId }, ct);
             await svc.Audit(who.UserId, auth.Connection.Id, "reply.send", id, ct: ct);
             return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null });
@@ -182,10 +184,27 @@ public static partial class GmailIntegrationModule
             var m = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
             var note = string.IsNullOrWhiteSpace(r.Note) ? "" : r.Note.Trim() + "\n\n";
             var body = $"{note}---------- Forwarded message ----------\nFrom: {m.Header("From")}\nDate: {m.Date:R}\nSubject: {m.Header("Subject")}\nTo: {m.Header("To")}\n\n{m.Text}";
-            var raw = GmailServices.BuildMime(auth.Account.Email, r.To, null, (m.Header("Subject").StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? "" : "Fwd: ") + m.Header("Subject"), body);
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var skipped = new List<string>();
+            if (r.IncludeAttachments)
+            {
+                long total = files.Sum(f => (long)f.Bytes.Length);
+                foreach (var a in m.Attachments.Take(GmailOutgoing.MaxFiles - files.Count))
+                {
+                    // The same rules as downloading: unsafe or oversized files are left out, and the person is told which.
+                    if (GmailAttachmentSafety.Inspect(a.FileName, [], auth.Config.Attachments, a.Size).Blocked || total + a.Size > GmailOutgoing.MaxTotalBytes) { skipped.Add(GmailAttachmentSafety.SafeFileName(a.FileName)); continue; }
+                    var bytes = await svc.AttachmentBytes(who.UserId, auth.Connection.Id, id, a.AttachmentId, ct);
+                    var check = GmailAttachmentSafety.Inspect(a.FileName, bytes.AsSpan(0, Math.Min(bytes.Length, 512)), auth.Config.Attachments, bytes.Length);
+                    if (check.Blocked) { skipped.Add(check.SafeFileName); continue; }
+                    total += bytes.Length;
+                    files.Add(new ReadyAttachment(check.SafeFileName, string.IsNullOrWhiteSpace(a.MimeType) ? "application/octet-stream" : a.MimeType, bytes));
+                }
+            }
+            var raw = GmailServices.BuildMime(auth.Account.Email, r.To, null, (m.Header("Subject").StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? "" : "Fwd: ") + m.Header("Subject"), body, attachments: files);
             using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw }, ct);
             await svc.Audit(who.UserId, auth.Connection.Id, "message.forward", id, ct: ct);
-            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null, attachmentsIncluded = false });
+            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null, attachmentsIncluded = files.Count > 0, attachmentCount = files.Count, skipped });
         }));
         g.MapPost("/search/build", (GmailSearchCriteria c) => Results.Ok(new { query = GmailSearchBuilder.Build(c) }));
         g.MapGet("/saved-searches", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
@@ -261,7 +280,9 @@ public static partial class GmailIntegrationModule
         {
             var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
             if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
-            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", AppendSignature(r.Body ?? "", auth.Config.Reply.Signature));
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", AppendSignature(r.Body ?? "", auth.Config.Reply.Signature), attachments: files);
             using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/drafts", HttpMethod.Post, new { message = new { raw, threadId = r.ThreadId } }, ct);
             await svc.Audit(who.UserId, auth.Connection.Id, "draft.create", ct: ct);
             return Results.Ok(new { draftId = created.RootElement.GetProperty("id").GetString() });
@@ -270,7 +291,9 @@ public static partial class GmailIntegrationModule
         {
             var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
             if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
-            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", r.Body ?? "");
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", r.Body ?? "", attachments: files);
             using var updated = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/drafts/{Uri.EscapeDataString(id)}", HttpMethod.Put, new { message = new { raw, threadId = r.ThreadId } }, ct);
             await svc.Audit(who.UserId, auth.Connection.Id, "draft.update", id, ct: ct);
             return Results.Ok(new { draftId = id });

@@ -130,7 +130,7 @@ class _MailThreadScreenState extends ConsumerState<MailThreadScreen> {
         title: all ? 'Reply all' : 'Reply',
         to: m.from,
         subject: m.subject.toLowerCase().startsWith('re:') ? m.subject : 'Re: ${m.subject}',
-        onSend: (to, subject, body) => ref.read(apiProvider).gmailReply(m.id, body, replyAll: all).then((_) {}),
+        onSend: (to, subject, body, files, _) => ref.read(apiProvider).gmailReply(m.id, body, replyAll: all, attachments: files).then((_) {}),
       ),
     ));
     if (mounted) setState(() { _thread = _load(); });
@@ -141,7 +141,11 @@ class _MailThreadScreenState extends ConsumerState<MailThreadScreen> {
       builder: (_) => MailComposeScreen(
         title: 'Forward',
         subject: m.subject.toLowerCase().startsWith('fwd:') ? m.subject : 'Fwd: ${m.subject}',
-        onSend: (to, subject, note) => ref.read(apiProvider).gmailForward(m.id, to, note),
+        offerOriginalAttachments: m.attachments > 0,
+        onSend: (to, subject, note, files, include) async {
+          final skipped = await ref.read(apiProvider).gmailForward(m.id, to, note, includeAttachments: include, attachments: files);
+          if (skipped.isNotEmpty && mounted) _say('Left out for safety or size: ${skipped.join(', ')}');
+        },
       ),
     ));
   }
@@ -156,7 +160,7 @@ class _MailThreadScreenState extends ConsumerState<MailThreadScreen> {
           to: last.from,
           subject: last.subject.toLowerCase().startsWith('re:') ? last.subject : 'Re: ${last.subject}',
           body: text,
-          onSend: (to, subject, body) => ref.read(apiProvider).gmailReply(last.id, body).then((_) {}),
+          onSend: (to, subject, body, files, _) => ref.read(apiProvider).gmailReply(last.id, body, attachments: files).then((_) {}),
         ),
       ));
     } catch (e) {

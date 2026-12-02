@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -25,3 +26,15 @@ Future<String?> openBytes(String name, List<int> bytes) async {
 }
 
 final fileOpenerProvider = Provider<FileOpener>((ref) => openBytes);
+
+/// Lets tests (and platforms with no file chooser) hand over a file without the system picker.
+typedef FilePick = Future<({List<int> bytes, String name})?> Function();
+
+Future<({List<int> bytes, String name})?> pickFileFromDevice() async {
+  final files = await FilePicker.pickFiles();
+  if (files.isEmpty) return null;
+  final f = files.first;
+  return (bytes: await f.readAsBytes(), name: f.name);
+}
+
+final filePickerProvider = Provider<FilePick>((ref) => pickFileFromDevice);
