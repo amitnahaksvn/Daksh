@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
+import '../core/files.dart';
 import '../core/links.dart';
 import '../core/providers.dart';
 import 'provider_widgets.dart';
@@ -445,15 +447,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
                 decoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.primary, width: 3))),
                 child: Text(m.quotedText!, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
               ),
-            if (m.hasMedia)
-              InkWell(
-                onTap: () => ref.read(linkOpenerProvider)('$webUrl/apps/$_appPath'),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(m.voiceNote ? Icons.mic : m.mediaKind == 'image' ? Icons.image_outlined : m.mediaKind == 'video' ? Icons.videocam_outlined : Icons.attach_file, size: 18),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(m.fileName ?? (m.voiceNote ? 'Voice message' : m.mediaKind ?? 'File'))),
-                ]),
-              ),
+            if (m.hasMedia) _MediaView(app: widget.app, connectionId: _cid, chatId: _chatId, message: m),
             if (m.deleted)
               Text('This message was deleted', style: TextStyle(fontStyle: FontStyle.italic, color: scheme.onSurfaceVariant))
             else if (m.text.isNotEmpty)
@@ -469,6 +463,75 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// A photo or sticker shown in place; any other file (voice note, video, document) downloads and opens when tapped.
+class _MediaView extends ConsumerStatefulWidget {
+  const _MediaView({required this.app, required this.connectionId, required this.chatId, required this.message});
+  final String app, connectionId, chatId;
+  final ChatMessage message;
+  @override
+  ConsumerState<_MediaView> createState() => _MediaViewState();
+}
+
+class _MediaViewState extends ConsumerState<_MediaView> {
+  Future<List<int>>? _image;
+  bool _busy = false;
+
+  bool get _isImage => const {'image', 'photo', 'sticker'}.contains(widget.message.mediaKind);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isImage) _image = ref.read(apiProvider).chatMedia(widget.app, widget.connectionId, widget.chatId, widget.message.id);
+  }
+
+  Future<void> _open() async {
+    final m = widget.message;
+    setState(() => _busy = true);
+    try {
+      final bytes = await ref.read(apiProvider).chatMedia(widget.app, widget.connectionId, widget.chatId, m.id);
+      final err = await ref.read(fileOpenerProvider)(m.fileName ?? (m.voiceNote ? 'voice-message.ogg' : 'file'), bytes);
+      if (err != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _chip() {
+    final m = widget.message;
+    return InkWell(
+      onTap: _busy ? null : _open,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        _busy
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : Icon(m.voiceNote ? Icons.mic : m.mediaKind == 'video' ? Icons.videocam_outlined : Icons.attach_file, size: 18),
+        const SizedBox(width: 6),
+        Flexible(child: Text(m.fileName ?? (m.voiceNote ? 'Voice message' : m.mediaKind ?? 'File'))),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isImage) return _chip();
+    return FutureBuilder<List<int>>(
+      future: _image,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) return const SizedBox(height: 60, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+        if (snap.hasError) return _chip();
+        return InkWell(
+          onTap: _busy ? null : _open,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.memory(Uint8List.fromList(snap.data!), height: 200, fit: BoxFit.cover, errorBuilder: (_, _, _) => _chip()),
+          ),
+        );
+      },
     );
   }
 }

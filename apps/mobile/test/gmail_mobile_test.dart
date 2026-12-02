@@ -1,4 +1,8 @@
 import 'package:daksh_mobile/core/api_client.dart';
+import 'package:daksh_mobile/core/files.dart';
+import 'package:daksh_mobile/core/providers.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:daksh_mobile/features/email_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +27,7 @@ FakeServer _server() => FakeServer({
         {'Id': 'm1', 'from': 'asha@x.co', 'to': 'me@x.co', 'cc': '', 'subject': 'Plan', 'date': '2026-12-01T10:00:00Z', 'text': 'First message', 'labels': ['INBOX'], 'attachments': 1},
         {'Id': 'm2', 'from': 'me@x.co', 'to': 'asha@x.co', 'cc': '', 'subject': 'Re: Plan', 'date': '2026-12-01T11:00:00Z', 'text': 'Second message', 'labels': ['INBOX', 'UNREAD'], 'attachments': 0},
       ]},
+      'GET $_gm/messages/m1/attachments/a1': (_) => http.Response.bytes([37, 80, 68, 70], 200, headers: {'content-type': 'application/octet-stream'}),
       'GET $_gm/messages/m1/attachments': (_) => {'attachments': [{'attachmentId': 'a1', 'fileName': 'plan.pdf', 'mimeType': 'application/pdf', 'size': 2048, 'blocked': false}]},
       'POST $_gm/messages/m2/actions/archive': (_) => {'id': 'm2'},
       'POST $_gm/messages/m2/actions/star': (_) => {'id': 'm2'},
@@ -175,5 +180,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Thanks, sounds good.'), findsOneWidget);
     });
+  });
+
+  testWidgets('an attachment downloads and opens', (tester) async {
+    _wide(tester);
+    final s = _server();
+    final opened = <String>[];
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiProvider.overrideWithValue(s.api), fileOpenerProvider.overrideWithValue((n, b) async { opened.add('$n:${b.length}'); return null; })],
+      child: const MaterialApp(home: Scaffold(body: EmailScreen())),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Plan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open attachment'));
+    await tester.pumpAndSettle();
+    expect(opened, ['plan.pdf:4']);
+  });
+
+  test('a sender cannot choose where a downloaded file is saved', () {
+    expect(safeFileName('../../etc/passwd'), 'passwd');
+    expect(safeFileName(r'C:\Windows\evil.exe'), 'evil.exe');
+    expect(safeFileName('..'), 'file');
+    expect(safeFileName(''), 'file');
   });
 }

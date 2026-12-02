@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
 import '../core/app_models.dart';
+import '../core/files.dart';
 import '../core/links.dart';
 import '../core/providers.dart';
 import 'mail_compose_screen.dart';
@@ -282,6 +283,17 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
     }
   }
 
+  Future<void> _download(MailAttachment a) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final bytes = await ref.read(apiProvider).gmailAttachmentBytes(widget.message.id, a.id);
+      final err = await ref.read(fileOpenerProvider)(a.fileName, bytes);
+      if (err != null) messenger.showSnackBar(SnackBar(content: Text(err)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final m = widget.message;
@@ -309,7 +321,7 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
                   leading: Icon(a.blocked ? Icons.block : Icons.attach_file),
                   title: Text(a.fileName),
                   subtitle: Text(a.blocked ? (a.reason ?? 'Blocked for your safety') : '${a.mimeType} · ${_size(a.size)}'),
-                  trailing: a.blocked ? null : IconButton(tooltip: 'Download in the browser', icon: const Icon(Icons.open_in_new), onPressed: () => ref.read(linkOpenerProvider)('$webUrl/apps/gmail')),
+                  trailing: a.blocked ? null : IconButton(tooltip: 'Open attachment', icon: const Icon(Icons.download_outlined), onPressed: () => _download(a)),
                 ),
             ],
           ],

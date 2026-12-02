@@ -277,6 +277,24 @@ class DakshApi {
     throw ApiException(res.statusCode, message, fields);
   }
 
+  /// Downloads a protected file (chat media, a mail attachment) with the person's sign-in.
+  Future<List<int>> getBytes(String path) async {
+    final request = http.Request('GET', Uri.parse('$_baseUrl$path'))..headers.addAll({..._headers}..remove('Content-Type'));
+    http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(request));
+    } catch (e, st) {
+      _log.warning('Network error on GET $path', e, st);
+      throw ApiException(0, 'Cannot reach the Daksh API. Check your connection and try again.');
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+    var message = res.statusCode == 404 ? 'That file is no longer available.' : 'Could not download the file (${res.statusCode}).';
+    try {
+      message = ((jsonDecode(res.body) as Map<String, dynamic>)['title'] as String?) ?? message;
+    } catch (_) {/* not JSON */}
+    throw ApiException(res.statusCode, message);
+  }
+
   /// Uploads one file as multipart form data with extra text [fields].
   Future<void> _sendFile(String path, List<int> bytes, String fileName, Map<String, String> fields) async {
     final request = http.MultipartRequest('POST', Uri.parse('$_baseUrl$path'))

@@ -119,6 +119,9 @@ extension GmailApi on DakshApi {
     for (final a in ((await _send('GET', '$_base/messages/${_e(messageId)}/attachments') as Map<String, dynamic>)['attachments'] as List).cast<Map<String, dynamic>>()) MailAttachment.fromJson(a),
   ];
 
+  /// The bytes of one attachment (the server refuses unsafe ones).
+  Future<List<int>> gmailAttachmentBytes(String messageId, String attachmentId) => getBytes('$_base/messages/${_e(messageId)}/attachments/${_e(attachmentId)}');
+
   /// Plain-language summary of a long conversation (needs the AI setting on).
   Future<String> gmailSummarise(String threadId) async {
     final j = await _send('POST', '$_base/threads/${_e(threadId)}/summarise') as Map<String, dynamic>;

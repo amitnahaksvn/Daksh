@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:daksh_mobile/core/api_client.dart';
+import 'package:daksh_mobile/core/files.dart';
+import 'package:http/http.dart' as http;
 import 'package:daksh_mobile/core/providers.dart';
 import 'package:daksh_mobile/features/chat_window.dart';
 import 'package:daksh_mobile/features/chats_screen.dart';
@@ -8,6 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_server.dart';
+
+final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 
 const _wa = '/api/integrations/whatsapp/c1';
 const _tg = '/api/integrations/telegram/c2';
@@ -30,7 +36,10 @@ FakeServer _server() => FakeServer({
             _msg('m2', 'Sounds good', fromMe: true, extra: {'quotedText': 'Dinner at 8?', 'edited': true, 'status': 3, 'starred': true}),
             _msg('m3', '', extra: {'deleted': true}),
             _msg('m4', '', extra: {'hasMedia': true, 'mediaKind': 'image', 'fileName': 'menu.jpg'}),
+            _msg('m5', '', extra: {'hasMedia': true, 'mediaKind': 'document', 'fileName': 'plan.pdf'}),
           ],
+      'GET $_wa/media/m4': (_) => http.Response.bytes(_png, 200, headers: {'content-type': 'image/png'}),
+      'GET $_wa/media/m5': (_) => http.Response.bytes([37, 80, 68, 70], 200, headers: {'content-type': 'application/pdf'}),
       'GET $_wa/chats/raj%40s.whatsapp.net/presence': (_) => {'state': 'composing'},
       'POST $_wa/chats/raj%40s.whatsapp.net/read': (_) => null,
       'POST $_wa/chats/raj%40s.whatsapp.net/messages': (_) => null,
@@ -45,12 +54,12 @@ FakeServer _server() => FakeServer({
       'GET $_wa/search': (_) => [{'messageId': 'm1', 'chatId': 'raj@s.whatsapp.net', 'chatName': 'Raj', 'fromMe': false, 'text': 'Dinner at 8?', 'timestamp': '2026-12-01T10:00:00Z'}],
     });
 
-Future<void> _pump(WidgetTester tester, FakeServer s, Widget home, {FilePick? picker}) async {
+Future<void> _pump(WidgetTester tester, FakeServer s, Widget home, {FilePick? picker, FileOpener? opener}) async {
   tester.view.physicalSize = const Size(1200, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(ProviderScope(
-    overrides: [apiProvider.overrideWithValue(s.api), if (picker != null) filePickerProvider.overrideWithValue(picker)],
+    overrides: [apiProvider.overrideWithValue(s.api), if (picker != null) filePickerProvider.overrideWithValue(picker), if (opener != null) fileOpenerProvider.overrideWithValue(opener)],
     child: MaterialApp(home: home),
   ));
   await tester.pumpAndSettle();
@@ -165,8 +174,23 @@ void main() {
       expect(find.textContaining('👍 2'), findsOneWidget);
       expect(find.textContaining('edited'), findsOneWidget);
       expect(find.text('This message was deleted'), findsOneWidget);
-      expect(find.text('menu.jpg'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget); // the photo is shown in place
+      expect(find.text('plan.pdf'), findsOneWidget); // a document is a tappable file
       expect(find.textContaining('✓✓'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('tapping a document downloads it with the sign-in and hands it to the phone to open', (tester) async {
+      final s = _server();
+      final opened = <String>[];
+      await _pump(tester, s, ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: _raj), opener: (name, bytes) async {
+        opened.add('$name:${bytes.length}');
+        return null;
+      });
+      await tester.tap(find.text('plan.pdf'));
+      await tester.pumpAndSettle();
+      expect(opened, ['plan.pdf:4']);
+      expect(s.where('GET', '$_wa/media/m5').single.headers['Authorization'], 'Bearer t');
       await _close(tester);
     });
 

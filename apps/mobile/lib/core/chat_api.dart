@@ -45,6 +45,10 @@ extension ChatApi on DakshApi {
   static String _msg(String app, String cid, String chat, String mid) =>
       app == 'whatsapp' ? '/api/integrations/whatsapp/$cid/messages/${_e(mid)}' : '${_chat(app, cid, chat)}/messages/${_e(mid)}';
 
+  /// The bytes of a photo, voice note, video or document in a chat.
+  Future<List<int>> chatMedia(String app, String cid, String chat, String mid) =>
+      getBytes(app == 'whatsapp' ? '/api/integrations/whatsapp/$cid/media/${_e(mid)}' : '/api/integrations/telegram/$cid/media/${_e(chat)}/${_e(mid)}');
+
   Future<void> chatMarkRead(String app, String cid, String chat) => _send('POST', '${_chat(app, cid, chat)}/read');
 
   /// A short line such as "typing…" or "online"; empty when nothing is known.
