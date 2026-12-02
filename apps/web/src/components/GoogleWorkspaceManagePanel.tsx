@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BrandTile } from "@/components/integrations";
 import { GOOGLE_SERVICES, GoogleConnectCard, turnOnGoogleServices } from "@/components/GoogleWorkspaceParts";
@@ -129,7 +130,7 @@ export function GoogleWorkspaceManagePanel({ onChanged, initialTab }: { onChange
                   <h3 className="text-base font-bold">Account</h3>
                   <p className="mb-2 text-xs text-muted">Signed in as {status.email}. Turning Google Drive off here does not sign you out of Gmail or Calendar.</p>
                   <div className="flex flex-wrap gap-2 rounded-[1.25rem] border border-line p-3">
-                    <a href="/apps/google-drive" className={`${buttonClass} px-4`}>Open Google Drive</a>
+                    <Link href="/apps/google-drive" className={`${buttonClass} px-4`}>Open Google Drive</Link>
                     <button type="button" disabled={busy} className="rounded-full border border-danger px-4 py-2 text-sm font-semibold text-danger hover:bg-danger-bg"
                       onClick={() => { if (window.confirm("Turn off Google Drive, Docs, Sheets and Slides in Daksh? Gmail and Calendar are not affected.")) void run(() => api.disconnectGoogleWorkspace(), "Could not turn Google off."); }}>Turn everything off</button>
                   </div>
@@ -140,7 +141,7 @@ export function GoogleWorkspaceManagePanel({ onChanged, initialTab }: { onChange
             {tab === "drive" && (!on("drive") ? <ServiceOff name="Google Drive" onEnable={() => void toggleService("drive", true)} /> : !settings ? <Loading label="Loading settings" /> : (
               <>
                 <Section title="Files" hint="Daksha can browse and search your Drive and answer questions about your files. It only reads them unless full access is on.">
-                  <Row label="Open Google Drive" hint="Browse and search your files." search=""><a href="/apps/google-drive" className={`${buttonClass} px-4`}>Open</a></Row>
+                  <Row label="Open Google Drive" hint="Browse and search your files." search=""><Link href="/apps/google-drive" className={`${buttonClass} px-4`}>Open</Link></Row>
                   <Row label="Sort files" hint="The order files are listed in." search="">
                     <Dropdown className="w-52" value={settings.sortBy} options={SORTS} onChange={(v) => void update({ sortBy: v as GoogleWorkspaceSettings["sortBy"] })} />
                   </Row>
@@ -161,7 +162,7 @@ export function GoogleWorkspaceManagePanel({ onChanged, initialTab }: { onChange
                 <Row label="Open documents" hint="Where a Google Doc opens when you click it." search="">
                   <Dropdown className="w-40" value={settings.openIn} options={OPEN_IN} onChange={(v) => void update({ openIn: v as GoogleWorkspaceSettings["openIn"] })} />
                 </Row>
-                <Row label="Your documents" hint="See your Docs." search=""><a href="/apps/google-drive?tab=docs" className={`${buttonClass} px-4`}>Open</a></Row>
+                <Row label="Your documents" hint="See your Docs." search=""><Link href="/apps/google-drive?tab=docs" className={`${buttonClass} px-4`}>Open</Link></Row>
               </Section>
             ))}
 
@@ -173,7 +174,7 @@ export function GoogleWorkspaceManagePanel({ onChanged, initialTab }: { onChange
                 <Row label="Rows to preview" hint="How many rows Daksha reads from a sheet at once." search="">
                   <Dropdown className="w-36" value={String(settings.sheetRows)} options={ROWS} onChange={(v) => void update({ sheetRows: Number(v) as GoogleWorkspaceSettings["sheetRows"] })} />
                 </Row>
-                <Row label="Your spreadsheets" hint="See your Sheets." search=""><a href="/apps/google-drive?tab=sheets" className={`${buttonClass} px-4`}>Open</a></Row>
+                <Row label="Your spreadsheets" hint="See your Sheets." search=""><Link href="/apps/google-drive?tab=sheets" className={`${buttonClass} px-4`}>Open</Link></Row>
               </Section>
             ))}
 
@@ -182,7 +183,7 @@ export function GoogleWorkspaceManagePanel({ onChanged, initialTab }: { onChange
                 <Row label="Open presentations" hint="Where a Google Slides file opens when you click it." search="">
                   <Dropdown className="w-40" value={settings.openIn} options={OPEN_IN} onChange={(v) => void update({ openIn: v as GoogleWorkspaceSettings["openIn"] })} />
                 </Row>
-                <Row label="Your presentations" hint="See your Slides." search=""><a href="/apps/google-drive?tab=slides" className={`${buttonClass} px-4`}>Open</a></Row>
+                <Row label="Your presentations" hint="See your Slides." search=""><Link href="/apps/google-drive?tab=slides" className={`${buttonClass} px-4`}>Open</Link></Row>
               </Section>
             ))}
           </div>

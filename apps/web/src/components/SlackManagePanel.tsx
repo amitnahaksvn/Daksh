@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BrandTile } from "@/components/integrations";
 import { SlackConnectCard, signInWithSlack, slackResultMessage } from "@/components/SlackParts";
@@ -131,7 +132,7 @@ export function SlackManagePanel({ onChanged }: { onChanged?: () => void }) {
                 </Section>
                 <section>
                   <h3 className="text-base font-bold">Open Slack</h3>
-                  <div className="mt-2 flex flex-wrap gap-2 rounded-[1.25rem] border border-line p-3"><a href="/apps/slack" className={`${buttonClass} px-4`}>Open Slack in Daksh</a></div>
+                  <div className="mt-2 flex flex-wrap gap-2 rounded-[1.25rem] border border-line p-3"><Link href="/apps/slack" className={`${buttonClass} px-4`}>Open Slack in Daksh</Link></div>
                 </section>
               </>
             )}
