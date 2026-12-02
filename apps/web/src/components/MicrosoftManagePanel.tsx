@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BrandTile } from "@/components/integrations";
 import { MICROSOFT_SERVICES, MicrosoftConnectCard, signInResultMessage, signInWithMicrosoft } from "@/components/MicrosoftParts";
@@ -183,7 +184,7 @@ export function MicrosoftManagePanel({ onChanged }: { onChanged?: () => void }) 
                   <h3 className="text-base font-bold">Account</h3>
                   <p className="mb-2 text-xs text-muted">{`Signed in as ${status.displayName ?? status.email}.`}</p>
                   <div className="flex flex-wrap gap-2 rounded-[1.25rem] border border-line p-3">
-                    <a href="/apps/microsoft" className={`${buttonClass} px-4`}>Open Microsoft</a>
+                    <Link href="/apps/microsoft" className={`${buttonClass} px-4`}>Open Microsoft</Link>
                     <button type="button" disabled={busy} className="rounded-full border border-danger px-4 py-2 text-sm font-semibold text-danger hover:bg-danger-bg"
                       onClick={() => { if (window.confirm("Disconnect your Microsoft account from Daksh?")) void run(() => api.disconnectMicrosoft(), "Could not disconnect."); }}>Disconnect</button>
                   </div>
@@ -237,7 +238,7 @@ export function MicrosoftManagePanel({ onChanged }: { onChanged?: () => void }) 
             {tab === "onedrive" && (!has("onedrive") ? <ServiceOff name="OneDrive" onEnable={() => void toggleService("onedrive", true)} /> : !settings ? <Loading label="Loading settings" /> : (
               <>
                 <Section title="Files" hint="Daksha can browse and search your OneDrive. It only reads files; changing them needs full access (General tab).">
-                  <Row label="Open OneDrive" hint="Browse and search your files." search=""><a href="/apps/microsoft?tab=onedrive" className={`${buttonClass} px-4`}>Open</a></Row>
+                  <Row label="Open OneDrive" hint="Browse and search your files." search=""><Link href="/apps/microsoft?tab=onedrive" className={`${buttonClass} px-4`}>Open</Link></Row>
                 </Section>
                 <Section title="Dashboard">
                   <Row label="Files to show" hint="How many files the dashboard tile lists." search="">

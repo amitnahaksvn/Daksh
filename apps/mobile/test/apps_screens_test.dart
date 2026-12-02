@@ -82,6 +82,25 @@ void main() {
       expect(find.text('YouTube'), findsNothing);
     });
 
+    testWidgets('the newer categories and their apps show up from the server list with no app update', (tester) async {
+      final s = FakeServer({
+        'GET /api/integrations': (_) => [
+              {'integrationKey': 'todoist', 'name': 'Todoist', 'description': 'Tasks', 'category': 'Productivity', 'color': '#E44332', 'isEnabled': true},
+              {'integrationKey': 'strava', 'name': 'Strava', 'description': 'Runs', 'category': 'Health & fitness', 'color': '#FC4C02', 'isEnabled': true},
+              {'integrationKey': 'hubspot', 'name': 'HubSpot', 'description': 'Contacts', 'category': 'CRM', 'color': '#FF7A59', 'isEnabled': true},
+            ],
+        'GET /api/integrations/provider-apps/statuses': (_) => {'todoist': false, 'strava': false, 'hubspot': false},
+      });
+      await pumpWith(tester, s, const AppsScreen());
+      for (final c in ['Productivity', 'Health & fitness', 'CRM']) {
+        expect(find.widgetWithText(ChoiceChip, c), findsOneWidget);
+      }
+      await tester.tap(find.widgetWithText(ChoiceChip, 'CRM'));
+      await tester.pumpAndSettle();
+      expect(find.text('HubSpot'), findsOneWidget);
+      expect(find.text('Todoist'), findsNothing);
+    });
+
     testWidgets('an app that is not available yet says so instead of opening', (tester) async {
       await pumpWith(tester, catalogue(), const AppsScreen());
       await tester.tap(find.text('Tuya'));
