@@ -934,7 +934,7 @@ Notes: Uses the bridge's local API over plain HTTP, so it must run on a trusted 
 
 ### Plex
 
-App key `plex`. Each person enters their own details. Read-only.
+App key `plex`. Each person enters their own details. Read-only until full access is turned on.
 
 **Server settings:** none. Each person enters: Plex server address, Plex token.
 
@@ -962,7 +962,7 @@ Notes: Amounts are shown in rupees. Daksha never stores the secret in plain text
 
 ### Readwise
 
-App key `readwise`. Each person enters their own details. Read-only.
+App key `readwise`. Each person enters their own details. Read-only until full access is turned on.
 
 **Server settings:** none. Each person enters: Access token.
 
@@ -1044,7 +1044,7 @@ App key `splitwise`. Sign-in: OAuth. Read-only until full access is turned on.
 
 ### Strava
 
-App key `strava`. Sign-in: OAuth. Read-only.
+App key `strava`. Sign-in: OAuth. Read-only until full access is turned on.
 
 **Server settings:** `Strava__OAuth__ClientId`, `Strava__OAuth__ClientSecret`; optional `Strava__OAuth__RedirectUri` and `Strava__OAuth__FrontendUrl`.
 
