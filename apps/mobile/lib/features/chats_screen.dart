@@ -8,6 +8,7 @@ import '../core/links.dart';
 import '../core/providers.dart';
 import '../core/widgets.dart';
 import 'chat_window.dart';
+import 'whatsapp_assistant_screen.dart';
 import 'provider_widgets.dart' show errorText;
 
 export 'chat_window.dart' show ChatWindow;
@@ -156,7 +157,8 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
             body: Column(children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: TextField(
+                child: Row(children: [
+                  Expanded(child: TextField(
                   controller: _search,
                   textInputAction: TextInputAction.search,
                   decoration: const InputDecoration(hintText: 'Search messages', prefixIcon: Icon(Icons.search), border: OutlineInputBorder(), isDense: true),
@@ -164,7 +166,14 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
                   onChanged: (q) {
                     if (q.isEmpty) setState(() => _hits = null);
                   },
-                ),
+                )),
+                  if (widget.app == 'whatsapp')
+                    IconButton(
+                      tooltip: 'WhatsApp assistant',
+                      icon: const Icon(Icons.smart_toy_outlined),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WhatsAppAssistantScreen(connectionId: list.connectionId!))),
+                    ),
+                ]),
               ),
               if (_hits == null && archivedCount > 0)
                 SwitchListTile(dense: true, title: Text('Archived ($archivedCount)'), value: _showArchived, onChanged: (v) => setState(() => _showArchived = v)),

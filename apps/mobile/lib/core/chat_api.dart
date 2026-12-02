@@ -129,3 +129,77 @@ extension ChatApi on DakshApi {
         if (voiceNote) 'voiceNote': 'true',
       });
 }
+
+class PendingReply {
+  PendingReply(this.id, this.chatId, this.chatName, this.text);
+  factory PendingReply.fromJson(Map<String, dynamic> j) => PendingReply(j['id'] as String, (j['chatId'] as String?) ?? '', j['chatName'] as String?, (j['text'] as String?) ?? '');
+  final String id, chatId, text;
+  final String? chatName;
+}
+
+class WaInsight {
+  WaInsight(this.id, this.chatName, this.kind, this.text, this.value, this.dueAt, this.done);
+  factory WaInsight.fromJson(Map<String, dynamic> j) => WaInsight(
+    j['id'] as String,
+    j['chatName'] as String?,
+    (j['kind'] as String?) ?? '',
+    (j['text'] as String?) ?? '',
+    j['value'] as String?,
+    DateTime.tryParse((j['dueAt'] as String?) ?? '')?.toLocal(),
+    j['done'] == true,
+  );
+  final String id, kind, text;
+  final String? chatName, value;
+  final DateTime? dueAt;
+  final bool done;
+}
+
+class WaRule {
+  WaRule(this.id, this.name, this.enabled, this.trigger, this.keyword);
+  factory WaRule.fromJson(Map<String, dynamic> j) => WaRule(j['id'] as String, (j['name'] as String?) ?? '', j['enabled'] == true, (j['trigger'] as String?) ?? '', j['keyword'] as String?);
+  final String id, name, trigger;
+  final bool enabled;
+  final String? keyword;
+}
+
+/// The switches that matter day to day; every other WhatsApp setting is edited on the web.
+class WaAssistantSettings {
+  WaAssistantSettings(this.paused, this.autoReply, this.requireApproval, this.inGroups);
+  final bool paused, autoReply, requireApproval, inGroups;
+}
+
+/// The WhatsApp assistant: replies waiting for your approval, what it noticed, automation rules and the main switches.
+extension WhatsAppAssistantApi on DakshApi {
+  static String _b(String cid) => '/api/integrations/whatsapp/$cid';
+  static String _e(String s) => Uri.encodeComponent(s);
+
+  Future<List<PendingReply>> waPendingReplies(String cid) async => [
+    for (final r in (await _send('GET', '${_b(cid)}/pending-replies') as List).cast<Map<String, dynamic>>()) PendingReply.fromJson(r),
+  ];
+  Future<void> waApproveReply(String cid, String id) => _send('POST', '${_b(cid)}/pending-replies/${_e(id)}/approve');
+  Future<void> waDiscardReply(String cid, String id) => _send('DELETE', '${_b(cid)}/pending-replies/${_e(id)}');
+
+  Future<List<WaInsight>> waInsights(String cid) async => [
+    for (final i in (await _send('GET', '${_b(cid)}/insights') as List).cast<Map<String, dynamic>>()) WaInsight.fromJson(i),
+  ];
+  Future<void> waToggleInsight(String cid, String id) => _send('POST', '${_b(cid)}/insights/${_e(id)}/toggle-done');
+  Future<void> waDeleteInsight(String cid, String id) => _send('DELETE', '${_b(cid)}/insights/${_e(id)}');
+
+  Future<List<WaRule>> waRules(String cid) async => [
+    for (final r in (await _send('GET', '${_b(cid)}/automation-rules') as List).cast<Map<String, dynamic>>()) WaRule.fromJson(r),
+  ];
+  Future<void> waSetRuleEnabled(String cid, String id, bool on) => _send('PUT', '${_b(cid)}/automation-rules/${_e(id)}', {'enabled': on});
+  Future<void> waDeleteRule(String cid, String id) => _send('DELETE', '${_b(cid)}/automation-rules/${_e(id)}');
+
+  Future<WaAssistantSettings> waSettings(String cid) async {
+    final j = await _send('GET', '${_b(cid)}/full-settings') as Map<String, dynamic>;
+    final g = (j['general'] as Map<String, dynamic>?) ?? const {}, a = (j['autoReply'] as Map<String, dynamic>?) ?? const {};
+    return WaAssistantSettings(g['paused'] == true, a['enabled'] == true, a['requireApproval'] == true, a['inGroups'] == true);
+  }
+
+  Future<void> waSaveSettings(String cid, {bool? paused, bool? autoReply, bool? requireApproval, bool? inGroups}) => _send('PATCH', '${_b(cid)}/full-settings', {
+    if (paused != null) 'general': {'paused': paused},
+    if (autoReply != null || requireApproval != null || inGroups != null)
+      'autoReply': {if (autoReply != null) 'enabled': autoReply, if (requireApproval != null) 'requireApproval': requireApproval, if (inGroups != null) 'inGroups': inGroups},
+  });
+}

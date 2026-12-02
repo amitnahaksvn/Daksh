@@ -2,6 +2,7 @@ import 'package:daksh_mobile/core/api_client.dart';
 import 'package:daksh_mobile/core/providers.dart';
 import 'package:daksh_mobile/features/chat_window.dart';
 import 'package:daksh_mobile/features/chats_screen.dart';
+import 'package:daksh_mobile/features/whatsapp_assistant_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -248,6 +249,39 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('https://chat.whatsapp.com/abc'), findsOneWidget);
       expect(s.bodyOf(s.where('POST', '$_wa/chats/fam%40g.us/group-action').single)['action'], 'invite');
+    });
+  });
+
+  group('WhatsApp assistant', () {
+    FakeServer assistant() => FakeServer({
+          'GET $_wa/full-settings': (_) => {'general': {'paused': false}, 'autoReply': {'enabled': true, 'requireApproval': true, 'inGroups': false}},
+          'GET $_wa/pending-replies': (_) => [{'id': 'p1', 'chatId': 'raj@s.whatsapp.net', 'chatName': 'Raj', 'text': 'Yes, 8 works', 'createdAt': '2026-12-01T10:00:00Z'}],
+          'GET $_wa/insights': (_) => [{'id': 'i1', 'chatId': 'x', 'chatName': 'Raj', 'kind': 'task', 'text': 'Send the invoice', 'value': null, 'dueAt': null, 'done': false, 'createdAt': '2026-12-01T10:00:00Z'}],
+          'GET $_wa/automation-rules': (_) => [{'id': 'r1', 'name': 'Out of office', 'enabled': true, 'trigger': 'keyword', 'chatIds': [], 'keyword': 'urgent', 'category': null, 'priority': 'normal', 'actions': []}],
+          'POST $_wa/pending-replies/p1/approve': (_) => null,
+          'POST $_wa/insights/i1/toggle-done': (_) => null,
+          'PUT $_wa/automation-rules/r1': (_) => {},
+          'PATCH $_wa/full-settings': (_) => {},
+        });
+
+    testWidgets('shows what waits for approval, what it noticed, and the rules, and each control reaches the server', (tester) async {
+      final s = assistant();
+      await _pump(tester, s, const WhatsAppAssistantScreen(connectionId: 'c1'));
+      expect(find.text('Yes, 8 works'), findsOneWidget);
+      expect(find.text('Send the invoice'), findsOneWidget);
+      expect(find.text('Out of office'), findsOneWidget);
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(s.where('POST', '$_wa/pending-replies/p1/approve'), hasLength(1));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(s.where('POST', '$_wa/insights/i1/toggle-done'), hasLength(1));
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Out of office'));
+      await tester.pumpAndSettle();
+      expect(s.bodyOf(s.where('PUT', '$_wa/automation-rules/r1').single), {'enabled': false});
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Pause the assistant'));
+      await tester.pumpAndSettle();
+      expect(s.bodyOf(s.where('PATCH', '$_wa/full-settings').single), {'general': {'paused': true}});
     });
   });
 }
