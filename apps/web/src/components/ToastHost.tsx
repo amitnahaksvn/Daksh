@@ -150,8 +150,11 @@ export function ToastHost() {
     hub.on("TelegramMessageReceived", onTelegram);
     hub.on("WhatsAppMessageSent", onSent);
     hub.on("WhatsAppReminderDue", onReminder);
+    const onTaskReminder = (payload: { id: string; text: string }) => add({ id: `reminder:${payload.id}`, kind: "reminder", title: "Reminder", body: payload.text, isGroup: false });
+    hub.on("ReminderDue", onTaskReminder);
     return () => {
       hub.off("WhatsAppReminderDue", onReminder);
+      hub.off("ReminderDue", onTaskReminder);
       hub.off("WhatsAppMessageReceived", onMessage);
       hub.off("WhatsAppMessageSent", onSent);
       hub.off("TelegramMessageReceived", onTelegram);

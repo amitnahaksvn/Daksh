@@ -17,6 +17,7 @@ public sealed class DakshApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Mongo:ConnectionString", "mongodb://localhost:27017");
         builder.UseSetting("Mongo:Database", "daksh-test");
         builder.UseSetting("Connectors:Worker", "false");
+        builder.UseSetting("Reminders:Worker", "false");
         // Per-user endpoints require a self-issued session token (see AuthSetup.UserScheme), so give the API a signing key and mint tokens in ClientFor.
         builder.UseSetting("Auth:Jwt:SigningKey", "and0LXNpZ25pbmcta2V5LWZvci10ZXN0cy1vbmx5LTAxMjM0NTY3ODk=");
         builder.UseSetting("Auth:Jwt:Issuer", "daksh-test");

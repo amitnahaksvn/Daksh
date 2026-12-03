@@ -9,7 +9,7 @@ import { getIntegrationsHub } from "@/lib/signalr";
 export type AppNotification = {
   id: string;
   connectionId: string;
-  integrationKey: "whatsapp" | "telegram";
+  integrationKey: "whatsapp" | "telegram" | "reminders";
   isGroup: boolean;
   tags?: string[];
   priority?: boolean;
@@ -108,6 +108,21 @@ export function startNotifications(): void {
     });
     if (payload.sound) playChime();
     if (payload.desktop) showDesktop(payload.isGroup ? `Telegram group — ${who}` : `Telegram — ${who}`, payload.preview ?? "New message");
+  });
+  // A reminder made on the Reminders page (not tied to a chat).
+  hub.on("ReminderDue", (payload: { id: string; text: string; dueAt?: string }) => {
+    addNotification({
+      id: `reminder:${payload.id}`,
+      connectionId: "reminders",
+      integrationKey: "reminders",
+      isGroup: false,
+      title: "Reminder",
+      body: payload.text,
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+    playChime();
+    showDesktop("Reminder", payload.text);
   });
   hub.on("WhatsAppReminderDue", (payload: { connectionId: string; chatName?: string; text: string; dueAt?: string }) => {
     addNotification({
