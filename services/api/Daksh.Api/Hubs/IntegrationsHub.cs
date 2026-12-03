@@ -31,6 +31,8 @@ public static class IntegrationEvents
     public const string MessageSent = "WhatsAppMessageSent";
     public const string MessageUpdated = "WhatsAppMessageUpdated";
     public const string ReminderDue = "WhatsAppReminderDue";
+    /// <summary>A reminder made on the Reminders page came due (not tied to any chat).</summary>
+    public const string TaskReminderDue = "ReminderDue";
 
     public static Task PublishAsync(IHubContext<IntegrationsHub> hub, string userId, string eventName, object payload, CancellationToken ct = default) =>
         hub.Clients.Group(IntegrationsHub.UserGroup(userId)).SendAsync(eventName, payload, ct);
