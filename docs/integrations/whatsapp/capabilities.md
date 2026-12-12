@@ -14,7 +14,7 @@ Baileys-based integration as actually implemented in this codebase.
 |---|---|---|
 | Send/receive text messages (1:1) | ✅ Real | `services/whatsapp/src/sessionManager.ts` |
 | Send/receive text messages (groups) | ✅ Real | Detected via the `@g.us` JID suffix |
-| Media messages (image/video/audio/document/sticker/location) | ✅ Detected, not processed | Captured as a type label (e.g. "📷 Photo"); no OCR, transcription, or content understanding |
+| Media messages (image/video/audio/document/sticker/location) | ✅ Stored and displayed | Attachment bytes are saved in MongoDB and rendered in the thread; files are limited to 14 MB because of MongoDB's 16 MB document limit |
 | Reactions (send/receive) | ✅ Real | `POST /api/integrations/whatsapp/{connectionId}/messages/{messageId}/react` |
 | Quoted replies (send/receive) | ✅ Real | Baileys `contextInfo`/`quoted` option |
 | AI auto-reply | ✅ Real | Google Gemini via `GeminiChatClient`, gated by Auto Reply settings |
@@ -34,7 +34,7 @@ Baileys-based integration as actually implemented in this codebase.
   from a list (whitelists, per-contact rules, "reply only to contact X") isn't available yet.
 - **No reliable call events.** Baileys' call-event support is inconsistent across WhatsApp protocol
   versions; missed-call notifications are not implemented.
-- **No content understanding.** Media messages are stored as a type label only — there's no OCR, speech
+- **No content understanding.** Media files are stored, but there's no OCR, speech
   transcription, or document parsing. "Detect OTPs/payment requests/meeting invites in message content"
   requires a classification pipeline that doesn't exist yet (see `limitations.md`).
 - **Account risk.** Baileys is an unofficial client. WhatsApp can detect and restrict accounts that behave

@@ -13,6 +13,10 @@ explanation in the UI, or documented here as a partial implementation.
   messages, so contact pickers list those rather than your whole phone book.
 
 ## Implemented with caveats
+- **One-time and disappearing photos/videos** — the bridge downloads the attachment immediately when
+  WhatsApp delivers it and stores the complete bytes in `whatsappMedia`. It retries briefly if the first
+  download fails. Capture is still best-effort: if WhatsApp removes the encrypted media before this linked
+  device receives it, or the file exceeds the 14 MB MongoDB-safe limit, it cannot be recovered later.
 - **Business messages** — based on WhatsApp reporting a business profile for the contact (looked up once
   per contact, plus verified names from contact sync). A business account WhatsApp won't return a profile
   for is treated as personal.

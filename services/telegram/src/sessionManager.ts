@@ -124,7 +124,7 @@ async function storeMedia(db: Db, connectionId: string, msg: Api.Message): Promi
   }
 }
 
-async function reportMessage(db: Db, connectionId: string, msg: Api.Message, history: boolean, mediaBudget = { left: Infinity }): Promise<void> {
+async function reportMessage(db: Db, connectionId: string, msg: Api.Message, history: boolean): Promise<void> {
   const text = msg.message || mediaLabel(msg);
   if (!text || !msg.id || msg.chatId === undefined) return;
   const chat = await msg.getChat().catch(() => undefined);
@@ -132,8 +132,7 @@ async function reportMessage(db: Db, connectionId: string, msg: Api.Message, his
   const sender = msg.out ? undefined : await msg.getSender().catch(() => undefined);
   const info = mediaInfo(msg);
   // Attachments are downloaded before the event goes out, so the thread already has them when it learns about the message.
-  let hasMedia = false;
-  if (info && mediaBudget.left > 0) { mediaBudget.left--; hasMedia = await storeMedia(db, connectionId, msg); }
+  const hasMedia = info ? await storeMedia(db, connectionId, msg) : false;
   await reportEvent({
     connectionId,
     eventType: "Message",
@@ -157,7 +156,6 @@ async function reportMessage(db: Db, connectionId: string, msg: Api.Message, his
 /** Seeds the chat list: pulls the most recent conversations so the screen isn't empty after connecting. It
  *  also warms GramJS's entity cache, which sending later relies on. */
 async function backfill(db: Db, connectionId: string, client: TelegramClient): Promise<void> {
-  const photoBudget = { left: 30 }; // old attachments are fetched for the newest messages only
   try {
     const dialogs = await client.getDialogs({ limit: 25 });
     for (const dialog of dialogs) {
@@ -165,7 +163,7 @@ async function backfill(db: Db, connectionId: string, client: TelegramClient): P
       // One unreadable chat (e.g. a private channel you were removed from → CHANNEL_PRIVATE) must not stop the rest.
       try {
         const messages = await client.getMessages(dialog.entity, { limit: 15 });
-        for (const m of [...messages].reverse()) await reportMessage(db, connectionId, m, true, photoBudget);
+        for (const m of [...messages].reverse()) await reportMessage(db, connectionId, m, true);
       } catch (err) {
         console.warn(`Telegram backfill skipped a chat for ${connectionId}: ${(err as Error).message}`);
       }
@@ -387,8 +385,7 @@ export async function groupInfo(connectionId: string, chatId: string) {
 export async function loadOlder(db: Db, connectionId: string, chatId: string, beforeId?: string, limit = 30): Promise<number> {
   const client = liveClient(connectionId);
   const older = await client.getMessages(peerOf(chatId), { limit: Math.min(limit, 100), ...(beforeId ? { offsetId: Number(beforeId) } : {}) });
-  const budget = { left: 10 };
-  for (const m of [...older].reverse()) await reportMessage(db, connectionId, m, true, budget);
+  for (const m of [...older].reverse()) await reportMessage(db, connectionId, m, true);
   return older.length;
 }
 

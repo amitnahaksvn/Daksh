@@ -121,6 +121,19 @@ export function detectMedia(message: WAMessage["message"] | null | undefined): {
   return null;
 }
 
+async function downloadMediaWithRetry(m: WAMessage): Promise<Buffer> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return (await downloadMediaMessage(m, "buffer", {})) as Buffer;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+    }
+  }
+  throw lastError;
+}
+
 /** Downloads the media once and keeps it in "whatsappMedia" so the chat can show or play it. Best-effort. */
 export async function storeMedia(db: Db, connectionId: string, m: WAMessage): Promise<void> {
   const info = detectMedia(m.message);
@@ -128,7 +141,7 @@ export async function storeMedia(db: Db, connectionId: string, m: WAMessage): Pr
   try {
     const existing = await db.collection("whatsappMedia").findOne({ connectionId, messageId: m.key.id }, { projection: { _id: 1 } });
     if (!existing) {
-      const buffer = (await downloadMediaMessage(m, "buffer", {})) as Buffer;
+      const buffer = await downloadMediaWithRetry(m);
       if (buffer.length === 0 || buffer.length > LIMITS[info.kind]) return;
       await saveMediaBytes(db, connectionId, m.key.id, buffer, info.mimeType ?? "application/octet-stream");
     }
