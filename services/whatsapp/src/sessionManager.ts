@@ -254,11 +254,21 @@ function extractMessageText(raw: WAMessage["message"] | null | undefined): strin
     (message.audioMessage ? "🎤 Voice message" : undefined) ??
     (message.documentMessage ? "📄 Document" : undefined) ??
     (message.locationMessage ? "📍 Location" : undefined) ??
+    (message.liveLocationMessage ? "📍 Live location" : undefined) ??
     (message.stickerMessage ? "Sticker" : undefined) ??
     (message.contactMessage ? `👤 Contact: ${message.contactMessage.displayName ?? ""}`.trim() : undefined) ??
     (message.contactsArrayMessage ? `👤 Contacts: ${(message.contactsArrayMessage.contacts ?? []).map((c) => c.displayName).filter(Boolean).join(", ")}`.trim() : undefined) ??
     ""
   );
+}
+
+/** Where a shared or live location points, with the place's name when there is one. */
+export function extractLocation(raw: WAMessage["message"] | null | undefined): { latitude: number; longitude: number; name?: string } | undefined {
+  const message = normalizeMessageContent(raw);
+  const point = message?.locationMessage ?? message?.liveLocationMessage;
+  if (typeof point?.degreesLatitude !== "number" || typeof point.degreesLongitude !== "number") return undefined;
+  const name = [message?.locationMessage?.name, message?.locationMessage?.address].filter(Boolean).join(", ");
+  return { latitude: point.degreesLatitude, longitude: point.degreesLongitude, ...(name ? { name } : {}) };
 }
 
 /** A reply-to quote lives in `contextInfo`, which hangs off whichever message-type field is actually set
@@ -304,6 +314,7 @@ async function persistMessage(
   const contextInfo = extractContextInfo(m.message);
   const media = detectMedia(m.message);
   const isViewOnce = isViewOnceMessage(m);
+  const location = extractLocation(m.message);
   const doc = {
     connectionId,
     messageId: m.key.id,
@@ -315,6 +326,7 @@ async function persistMessage(
     isAiGenerated: fromMe && isAiGenerated,
     isViewOnce,
     text,
+    ...(location ? { location } : {}),
     quotedMessageId: contextInfo?.stanzaId ?? undefined,
     quotedText: contextInfo?.quotedMessage ? extractMessageText(contextInfo.quotedMessage) : undefined,
     ...(media ? { mediaKind: media.kind, mimeType: media.mimeType, fileName: media.fileName, mediaSeconds: media.seconds, voiceNote: media.voiceNote } : {}),

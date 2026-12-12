@@ -45,6 +45,7 @@ public sealed class TelegramMessage
     public bool Starred { get; set; }
     public string? ReplyToId { get; set; }
     public List<TelegramReaction> Reactions { get; set; } = [];
+    public ChatLocation? Location { get; set; }
     public DateTime Timestamp { get; set; }
 }
 
@@ -55,7 +56,7 @@ public sealed record TelegramChatDto(string ChatId, string Name, bool IsGroup, s
 public sealed record TelegramReactionDto(string Emoji, int Count, bool Mine);
 public sealed record TelegramMessageDto(string MessageId, string ChatId, bool FromMe, bool IsAiGenerated, string? SenderName, string Text, DateTime Timestamp, bool HasMedia = false,
     string? MediaKind = null, string? MimeType = null, string? FileName = null, int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false,
-    string? ReplyToId = null, string? ReplyToText = null, IReadOnlyList<TelegramReactionDto>? Reactions = null);
+    string? ReplyToId = null, string? ReplyToText = null, IReadOnlyList<TelegramReactionDto>? Reactions = null, ChatLocation? Location = null);
 public sealed record TelegramState(string Status, string? Qr, DateTime? ExpiresAt, bool PasswordRequired, string? Error);
 
 /// <summary>What the Telegram Node service POSTs back: either a connection-status change or one message
@@ -63,7 +64,7 @@ public sealed record TelegramState(string Status, string? Qr, DateTime? ExpiresA
 public sealed record TelegramInternalEvent(
     string ConnectionId, string EventType, string? Status, string? AccountIdentifier, string? Error,
     string? MessageId, string? ChatId, string? ChatName, bool IsGroup, bool FromMe, string? SenderName,
-    string? Text, DateTime? Timestamp, bool History, bool HasMedia = false, string? MediaKind = null, string? MimeType = null, string? FileName = null, string? ReplyToId = null, string? SelfChatId = null, bool IsChannel = false);
+    string? Text, DateTime? Timestamp, bool History, bool HasMedia = false, string? MediaKind = null, string? MimeType = null, string? FileName = null, string? ReplyToId = null, string? SelfChatId = null, bool IsChannel = false, ChatLocation? Location = null);
 
 /// <summary>Talks to the Telegram Node service (GramJS / MTProto), which holds each user's signed-in session.</summary>
 public sealed class TelegramIntegrationProvider(HttpClient http) : IIntegrationProvider
@@ -291,7 +292,7 @@ public static class TelegramIntegrationModule
     }
 
     internal static TelegramMessageDto ToDto(TelegramMessage m, string? replyToText = null) => new(m.MessageId, m.ChatId, m.FromMe, m.IsAiGenerated, m.SenderName, m.Text, m.Timestamp, m.HasMedia,
-        m.MediaKind, m.MimeType, m.FileName, m.Status, m.Deleted, m.Edited, m.Starred, m.ReplyToId, replyToText, m.Reactions.Select(r => new TelegramReactionDto(r.Emoji, r.Count, r.Mine)).ToList());
+        m.MediaKind, m.MimeType, m.FileName, m.Status, m.Deleted, m.Edited, m.Starred, m.ReplyToId, replyToText, m.Reactions.Select(r => new TelegramReactionDto(r.Emoji, r.Count, r.Mine)).ToList(), m.Location);
 
     private static async Task<IResult> PictureAsync(string connectionId, string chatId, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
@@ -404,7 +405,7 @@ public static class TelegramIntegrationModule
         {
             ConnectionId = connection.Id, ChatId = evt.ChatId, ChatName = evt.ChatName, IsGroup = evt.IsGroup, IsChannel = evt.IsChannel, MessageId = evt.MessageId,
             FromMe = evt.FromMe, SenderName = evt.SenderName, Text = evt.Text, HasMedia = evt.HasMedia, MediaKind = evt.MediaKind, MimeType = evt.MimeType, FileName = evt.FileName,
-            ReplyToId = evt.ReplyToId, Status = evt.FromMe ? 2 : null, Timestamp = (evt.Timestamp ?? DateTime.UtcNow).ToUniversalTime(),
+            ReplyToId = evt.ReplyToId, Location = evt.Location, Status = evt.FromMe ? 2 : null, Timestamp = (evt.Timestamp ?? DateTime.UtcNow).ToUniversalTime(),
         };
         try { await db.GetCollection<TelegramMessage>("telegramMessages").InsertOneAsync(stored, cancellationToken: ct); }
         catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
@@ -417,6 +418,9 @@ public static class TelegramIntegrationModule
             if (evt.IsChannel)
                 await db.GetCollection<TelegramMessage>("telegramMessages").UpdateManyAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.IsChannel != true,
                     Builders<TelegramMessage>.Update.Set(m => m.IsChannel, true).Set(m => m.IsGroup, false), cancellationToken: ct);
+            if (evt.Location is not null)
+                await db.GetCollection<TelegramMessage>("telegramMessages").UpdateOneAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.MessageId == evt.MessageId,
+                    Builders<TelegramMessage>.Update.Set(m => m.Location, evt.Location), cancellationToken: ct);
             if (evt.HasMedia)
                 await db.GetCollection<TelegramMessage>("telegramMessages").UpdateOneAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.MessageId == evt.MessageId,
                     Builders<TelegramMessage>.Update.Set(m => m.HasMedia, true), cancellationToken: ct);

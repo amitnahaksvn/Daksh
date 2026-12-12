@@ -15,6 +15,7 @@ export type TelegramEvent = {
   isGroup?: boolean;
   /** A broadcast channel: shown read-only. */
   isChannel?: boolean;
+  location?: { latitude: number; longitude: number; name?: string };
   fromMe?: boolean;
   senderName?: string;
   text?: string;

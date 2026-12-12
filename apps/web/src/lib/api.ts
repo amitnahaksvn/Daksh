@@ -161,16 +161,19 @@ export type ConnectionStatusDto = {
 };
 export type TelegramLoginState = { status: ConnectionStatusValue; qr: string | null; expiresAt: string | null; passwordRequired: boolean; error: string | null };
 export type TelegramChat = { chatId: string; name: string; isGroup: boolean; lastMessagePreview: string | null; lastMessageAt: string | null; unreadCount: number; pinned?: boolean; archived?: boolean; mutedUntil?: string | null; lastMessageStatus?: number | null; isChannel?: boolean };
+/** A shared place in a chat. */
+export type ChatLocation = { latitude: number; longitude: number; name?: string | null };
 export type TelegramMessage = { messageId: string; chatId: string; fromMe: boolean; isAiGenerated: boolean; senderName: string | null; text: string; timestamp: string; hasMedia?: boolean;
   mediaKind?: "photo" | "video" | "audio" | "voice" | "document" | "sticker" | null; mimeType?: string | null; fileName?: string | null;
   /** Outgoing only: 1 pending, 2 sent, 4 read. */
   status?: number | null; deleted?: boolean; edited?: boolean; starred?: boolean; replyToId?: string | null; replyToText?: string | null;
-  reactions?: { emoji: string; count: number; mine: boolean }[] | null };
+  reactions?: { emoji: string; count: number; mine: boolean }[] | null; location?: ChatLocation | null };
 export type TelegramPresence = { state: "typing" | "recording" | "uploading" | "online" | "offline" | "recently" | "unknown"; lastSeen?: number };
 export type TelegramGroupInfo = { subject: string; description: string | null; members: { id: string; name: string; isAdmin: boolean }[] };
 export type TelegramSearchHit = { messageId: string; chatId: string; chatName: string | null; fromMe: boolean; text: string; timestamp: string };
 export type WhatsAppReaction = { by: string; emoji: string };
 export type WhatsAppMessage = {
+  location?: ChatLocation | null;
   messageId: string;
   chatId: string;
   chatName: string | null;

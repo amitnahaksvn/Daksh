@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { Linkified } from "@/components/Linkified";
 import { DayDivider, EmojiButton, exportChat, sameDay } from "@/components/ChatExtras";
-import { ChatPhoto, JumpToLatest, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
+import { ChatPhoto, isViewableImage, JumpToLatest, LocationCard, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
 import { buttonClass, inputClass } from "@/components/ui";
 import { api, ApiError, type WhatsAppChat, type WhatsAppGroupInfo, type WhatsAppMessage, type WhatsAppPresence, type WhatsAppReaction } from "@/lib/api";
 import { getIntegrationsHub } from "@/lib/signalr";
@@ -69,7 +69,7 @@ function MessageMedia({ connectionId, m, onLoaded }: { connectionId: string; m: 
   if (!src) return <div className={`mb-1 animate-pulse rounded-lg bg-black/10 ${kind === "audio" ? "h-10 w-56" : kind === "document" ? "h-12 w-56" : "h-40 w-56"}`} />;
   if (kind === "video") return <video src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 max-h-72 max-w-full rounded-lg" />;
   if (kind === "audio") return <audio src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 w-60 max-w-full" aria-label={m.voiceNote ? "Voice message" : "Audio"} />;
-  if (kind === "document") {
+  if (kind === "document" && !isViewableImage(m.mimeType)) {
     return (
       <a href={src} download={m.fileName ?? "file"} className="mb-1 flex items-center gap-2 rounded-lg bg-black/10 px-3 py-2 text-xs font-semibold hover:bg-black/15">
         <span aria-hidden>📄</span><span className="min-w-0 truncate">{m.fileName ?? "Document"}</span><span className="shrink-0 opacity-70">Download</span>
@@ -105,7 +105,7 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
       </div>
     );
   }
-  const showText = !(m.hasMedia && LABELS.has(m.text));
+  const showText = !(m.hasMedia && LABELS.has(m.text)) && !(m.location && m.text.startsWith("📍"));
   return (
     <div {...gestures} data-message-id={m.messageId} className={`group relative w-fit min-w-[4.5rem] max-w-[80%] rounded-lg px-2 py-1 text-[13px] leading-[1.3] text-[var(--wa-text)] shadow-sm ${m.fromMe ? "self-end rounded-tr-none bg-[var(--wa-out)]" : "rounded-tl-none bg-[var(--wa-in)]"}`}>
       <ReplyButton fromMe={m.fromMe} onReply={onReply} />
@@ -114,6 +114,7 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
         <button type="button" onClick={onShowQuoted} className={`mb-1 block w-full truncate rounded-md border-l-4 border-[var(--wa-accent)] px-2 py-1 text-left text-xs text-[var(--wa-meta)] ${m.fromMe ? "bg-[var(--wa-quote-out)]" : "bg-[var(--wa-quote-in)]"}`}>{m.quotedText}</button>
       )}
       {m.hasMedia && m.mediaKind && <MessageMedia connectionId={connectionId} m={m} onLoaded={onMediaLoaded} />}
+      {m.location && <LocationCard {...m.location} />}
       {!m.hasMedia && m.mediaKind === "video" && <p className="opacity-80">🎥 Video</p>}
       {showText && <p className="whitespace-pre-wrap break-words"><Linkified text={m.text} /></p>}
       {translation && <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/10 px-2 py-1 text-xs"><span aria-hidden>🌐 </span>{translation}</p>}

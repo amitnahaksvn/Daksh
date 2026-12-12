@@ -68,6 +68,22 @@ function PhotoViewer({ src, alt, onClose }: { src: string; alt: string; onClose:
     </div>, document.body);
 }
 
+/** A shared place: a small map in the bubble, which opens in Maps when clicked. The map is drawn by OpenStreetMap. */
+export function LocationCard({ latitude, longitude, name }: { latitude: number; longitude: number; name?: string | null }) {
+  if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) return null;
+  const box = [longitude - 0.005, latitude - 0.003, longitude + 0.005, latitude + 0.003].map((n) => n.toFixed(6)).join(",");
+  const point = `${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+  return (
+    <a href={`https://www.google.com/maps/search/?api=1&query=${point}`} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name || "location"} in Maps`} className="mb-1 block w-64 max-w-full overflow-hidden rounded-md bg-black/10">
+      <iframe src={`https://www.openstreetmap.org/export/embed.html?bbox=${box}&layer=mapnik&marker=${point}`} title="Map" loading="lazy" referrerPolicy="no-referrer" tabIndex={-1} className="pointer-events-none block h-36 w-full border-0" />
+      <span className="block truncate px-2 py-1 text-xs font-semibold">📍 {name || "Open in Maps"}</span>
+    </a>
+  );
+}
+
+/** Image types a browser can draw, so a photo sent "as a file" still shows as a photo. */
+export const isViewableImage = (mimeType?: string | null) => /^image\/(jpeg|png|gif|webp)$/.test(mimeType ?? "");
+
 /** The reply arrow beside a bubble: on hover with a mouse, always there on touch screens. */
 export function ReplyButton({ fromMe, onReply }: { fromMe: boolean; onReply: () => void }) {
   return (

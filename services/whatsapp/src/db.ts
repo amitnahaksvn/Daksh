@@ -47,6 +47,7 @@ export type WhatsAppMessageDoc = {
   /** True when WhatsApp marks the message as view-once, even when linked devices cannot receive its media. */
   isViewOnce?: boolean;
   text: string;
+  location?: { latitude: number; longitude: number; name?: string };
   /** True once the photo/sticker/video/voice note/document bytes are stored in the whatsappMedia collection. */
   hasMedia?: boolean;
   /** What kind of attachment the message carries, even before its bytes have been downloaded. */

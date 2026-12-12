@@ -42,6 +42,14 @@ describe("Telegram thread", () => {
     expect(screen.queryByRole("menuitem", { name: "React" })).toBeNull();
   });
 
+  it("shows a shared location as a map that opens in Maps", async () => {
+    mount([msg({ fromMe: false, text: "📍 Location", location: { latitude: 12.9716, longitude: 77.5946 } })]);
+    const link = await screen.findByRole("link", { name: "Open location in Maps" });
+    expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=12.971600,77.594600");
+    expect(screen.getByTitle("Map").getAttribute("src")).toContain("marker=12.971600,77.594600");
+    expect(screen.queryByText("📍 Location")).toBeNull();
+  });
+
   it("shows a tombstone for a deleted message", async () => {
     mount([msg({ fromMe: false, deleted: true, text: "This message was deleted" })]);
     expect(await screen.findByText(/This message was deleted/)).toBeTruthy();

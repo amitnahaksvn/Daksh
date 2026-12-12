@@ -98,6 +98,15 @@ function mediaInfo(msg: Api.Message): { kind: MediaKind; mimeType: string; fileN
   return undefined;
 }
 
+/** A shared point, live location or venue. */
+export function locationOf(msg: Api.Message): { latitude: number; longitude: number; name?: string } | undefined {
+  const media = msg.media;
+  if (!(media instanceof Api.MessageMediaGeo || media instanceof Api.MessageMediaGeoLive || media instanceof Api.MessageMediaVenue)) return undefined;
+  if (!(media.geo instanceof Api.GeoPoint)) return undefined;
+  const name = media instanceof Api.MessageMediaVenue ? [media.title, media.address].filter(Boolean).join(", ") : "";
+  return { latitude: media.geo.lat, longitude: media.geo.long, ...(name ? { name } : {}) };
+}
+
 /** What a message without text is shown as, so attachments still appear in the thread. */
 function mediaLabel(msg: Api.Message): string | undefined {
   const k = mediaInfo(msg)?.kind;
@@ -126,7 +135,8 @@ async function storeMedia(db: Db, connectionId: string, msg: Api.Message, pictur
 }
 
 async function reportMessage(db: Db, connectionId: string, msg: Api.Message, history: boolean): Promise<void> {
-  const text = msg.message || mediaLabel(msg);
+  const location = locationOf(msg);
+  const text = msg.message || mediaLabel(msg) || (location ? "📍 Location" : undefined);
   if (!text || !msg.id || msg.chatId === undefined) return;
   const chat = await msg.getChat().catch(() => undefined);
   const isChannel = isBroadcast(chat);
@@ -146,6 +156,7 @@ async function reportMessage(db: Db, connectionId: string, msg: Api.Message, his
     fromMe: msg.out === true,
     senderName: msg.out ? "Me" : nameOf(sender),
     text,
+    location,
     timestamp: new Date(msg.date * 1000).toISOString(),
     history,
     hasMedia,

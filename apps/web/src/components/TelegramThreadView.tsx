@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { Linkified } from "@/components/Linkified";
 import { DayDivider, EmojiButton, exportChat, sameDay } from "@/components/ChatExtras";
-import { ChatPhoto, JumpToLatest, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
+import { ChatPhoto, isViewableImage, JumpToLatest, LocationCard, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
 import { MessageTicks } from "@/components/WhatsAppThread";
 import { buttonClass, inputClass } from "@/components/ui";
 import { api, ApiError, type TelegramChat, type TelegramGroupInfo, type TelegramMessage, type TelegramPresence } from "@/lib/api";
@@ -28,7 +28,7 @@ function Attachment({ connectionId, m, onLoaded }: { connectionId: string; m: Te
   if (!src) return <div className={`mb-1 animate-pulse rounded-lg bg-black/10 ${kind === "audio" || kind === "voice" ? "h-10 w-56" : kind === "document" ? "h-12 w-56" : "h-40 w-56"}`} />;
   if (kind === "video") return <video src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 max-h-72 max-w-full rounded-lg" />;
   if (kind === "audio" || kind === "voice") return <audio src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 w-60 max-w-full" aria-label={kind === "voice" ? "Voice message" : "Audio"} />;
-  if (kind === "document") return <a href={src} download={m.fileName ?? "file"} className="mb-1 flex items-center gap-2 rounded-lg bg-black/10 px-3 py-2 text-xs font-semibold hover:bg-black/15"><span aria-hidden>📄</span><span className="min-w-0 truncate">{m.fileName ?? "Document"}</span><span className="shrink-0 opacity-70">Download</span></a>;
+  if (kind === "document" && !isViewableImage(m.mimeType)) return <a href={src} download={m.fileName ?? "file"} className="mb-1 flex items-center gap-2 rounded-lg bg-black/10 px-3 py-2 text-xs font-semibold hover:bg-black/15"><span aria-hidden>📄</span><span className="min-w-0 truncate">{m.fileName ?? "Document"}</span><span className="shrink-0 opacity-70">Download</span></a>;
   return <ChatPhoto src={src} onLoad={onLoaded} sticker={kind === "sticker"} alt={kind === "sticker" ? "Sticker" : "Telegram photo"} />;
 }
 
@@ -45,7 +45,7 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
   const gestures = useReplyGestures(onReply);
   const item = "block w-full rounded-lg px-3 py-1.5 text-left text-xs hover:bg-surface-2";
   if (m.deleted) return <div className={`max-w-[85%] rounded-xl border border-dashed border-line px-3 py-2 text-sm italic text-muted ${m.fromMe ? "self-end" : "self-start"}`}>🚫 {m.fromMe ? "You deleted this message" : "This message was deleted"}</div>;
-  const showText = !(m.hasMedia && LABELS.has(m.text));
+  const showText = !(m.hasMedia && LABELS.has(m.text)) && !(m.location && m.text.startsWith("📍"));
   const canEdit = !readOnly && m.fromMe && !m.mediaKind;
   return (
     <div {...(readOnly ? {} : gestures)} data-message-id={m.messageId} className={`group relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.fromMe ? "self-end bg-accent text-accent-contrast" : "self-start bg-surface-2"}`}>
@@ -53,6 +53,7 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
       {!m.fromMe && m.senderName && chat.isGroup && <p className="text-[11px] font-semibold text-muted">{m.senderName}</p>}
       {m.replyToText && <button type="button" onClick={onShowQuoted} className={`mb-1 block w-full truncate rounded-lg border-l-2 px-2 py-1 text-left text-xs opacity-80 ${m.fromMe ? "border-accent-contrast/50 bg-black/10" : "border-line bg-surface"}`}>{m.replyToText}</button>}
       {m.hasMedia && <Attachment connectionId={connectionId} m={m} onLoaded={onMediaLoaded} />}
+      {m.location && <LocationCard {...m.location} />}
       {showText && <p className="whitespace-pre-wrap break-words"><Linkified text={m.text} /></p>}
       {translation && <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/10 px-2 py-1 text-xs"><span aria-hidden>🌐 </span>{translation}</p>}
       {!!m.reactions?.length && <div className="mt-1 flex flex-wrap gap-1">{m.reactions.map((r) => <span key={r.emoji} className={`rounded-full px-1.5 py-0.5 text-xs ${r.mine ? "bg-black/25" : "bg-black/10"}`}>{r.emoji}{r.count > 1 ? ` ${r.count}` : ""}</span>)}</div>}

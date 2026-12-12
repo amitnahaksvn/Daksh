@@ -91,6 +91,7 @@ public sealed class WhatsAppMessage
     [BsonElement("fileName")] public string? FileName { get; set; }
     [BsonElement("mediaSeconds")] public int? MediaSeconds { get; set; }
     [BsonElement("voiceNote")] public bool VoiceNote { get; set; }
+    [BsonElement("location")] public ChatLocation? Location { get; set; }
     /// <summary>Outgoing only: 1 pending, 2 sent, 3 delivered, 4 read, 5 played.</summary>
     [BsonElement("status")] public int? Status { get; set; }
     [BsonElement("deleted")] public bool Deleted { get; set; }
@@ -108,6 +109,16 @@ public sealed class WhatsAppMessage
     [BsonElement("tags")] public List<string> Tags { get; set; } = [];
     [BsonElement("timestamp")] public DateTime Timestamp { get; set; }
     [BsonElement("createdAt")] public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>A shared place, as sent in a WhatsApp or Telegram chat.</summary>
+[BsonIgnoreExtraElements]
+public sealed class ChatLocation
+{
+    [BsonElement("latitude")] public double Latitude { get; set; }
+    [BsonElement("longitude")] public double Longitude { get; set; }
+    /// <summary>The venue's name and address, when the sender picked a place rather than a point.</summary>
+    [BsonElement("name")] public string? Name { get; set; }
 }
 
 /// <summary>Name for a contact or group, written by the Node service into "whatsappContacts" — read-only here.</summary>
@@ -184,7 +195,7 @@ public sealed record WhatsAppMessageDto(
     string MessageId, string ChatId, string? ChatName, bool FromMe, bool IsAiGenerated, bool IsGroup, string Text,
     string? QuotedMessageId, string? QuotedText, IReadOnlyList<WhatsAppReactionDto> Reactions, DateTime Timestamp, bool HasMedia = false,
     string? MediaKind = null, string? MimeType = null, string? FileName = null, int? MediaSeconds = null, bool VoiceNote = false,
-    int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false, bool IsViewOnce = false);
+    int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false, bool IsViewOnce = false, ChatLocation? Location = null);
 public sealed record WhatsAppChatDto(string ChatId, string? ChatName, bool IsGroup, string LastMessagePreview, DateTime LastMessageAt, int UnreadCount,
     bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null, int? LastMessageStatus = null);
 public sealed record SendWhatsAppMessageRequest(string Text, string? QuotedMessageId = null);
@@ -1549,7 +1560,7 @@ public static class IntegrationsModule
     private static WhatsAppMessageDto ToMessageDto(WhatsAppMessage m, bool isGroup) => new(
         m.MessageId, m.ChatId, m.ChatName, m.FromMe, m.IsAiGenerated, isGroup, m.Text,
         m.QuotedMessageId, m.QuotedText, m.Reactions.Select(r => new WhatsAppReactionDto(r.By, r.Emoji)).ToList(), m.Timestamp, m.HasMedia,
-        m.MediaKind, m.MimeType, m.FileName, m.MediaSeconds, m.VoiceNote, m.Status, m.Deleted, m.Edited, m.Starred, m.IsViewOnce);
+        m.MediaKind, m.MimeType, m.FileName, m.MediaSeconds, m.VoiceNote, m.Status, m.Deleted, m.Edited, m.Starred, m.IsViewOnce, m.Location);
 }
 
 /// <summary>Tiny DI-bindable wrapper so endpoint handlers can take the caller's user id as a parameter like any other service.</summary>
