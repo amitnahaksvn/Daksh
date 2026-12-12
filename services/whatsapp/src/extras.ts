@@ -66,6 +66,20 @@ export async function onMessagesUpdate(db: Db, connectionId: string, updates: Up
       continue;
     }
 
+    const media = detectMedia(update.message);
+    if (media && key.remoteJid) {
+      await storeMedia(db, connectionId, {
+        key: { id, remoteJid: key.remoteJid, fromMe: key.fromMe ?? false, participant: undefined },
+        message: update.message,
+      });
+      await messagesCollection(db).updateOne(
+        { connectionId, messageId: id },
+        { $set: { mediaKind: media.kind, mimeType: media.mimeType ?? "application/octet-stream", ...(media.fileName ? { fileName: media.fileName } : {}), ...(media.seconds !== undefined ? { mediaSeconds: media.seconds } : {}), ...(media.voiceNote !== undefined ? { voiceNote: media.voiceNote } : {}) } },
+      );
+      await reportEvent(connectionId, "WhatsAppMessageUpdated", { messageId: id, chatId: key.remoteJid });
+      continue;
+    }
+
     if (typeof update.status === "number" && key.fromMe) {
       if (await raiseStatus(db, connectionId, id, update.status) && changedChat) {
         await reportEvent(connectionId, "WhatsAppMessageUpdated", { messageId: id, chatId: changedChat });
