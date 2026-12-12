@@ -176,6 +176,7 @@ export type WhatsAppMessage = {
   chatName: string | null;
   fromMe: boolean;
   isAiGenerated: boolean;
+  isViewOnce: boolean;
   isGroup: boolean;
   text: string;
   hasMedia: boolean;

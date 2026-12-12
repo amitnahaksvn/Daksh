@@ -44,6 +44,8 @@ export type WhatsAppMessageDoc = {
   /** True only for a reply Daksha's AI generated and sent on its own (auto-reply) — never for anything
    *  typed by the account owner through Manage, so the UI can style the two differently. */
   isAiGenerated?: boolean;
+  /** True when WhatsApp marks the message as view-once, even when linked devices cannot receive its media. */
+  isViewOnce?: boolean;
   text: string;
   /** True once the photo/sticker/video/voice note/document bytes are stored in the whatsappMedia collection. */
   hasMedia?: boolean;

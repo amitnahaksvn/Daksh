@@ -81,6 +81,7 @@ public sealed class WhatsAppMessage
     [BsonElement("participant")] public string? Participant { get; set; }
     [BsonElement("fromMe")] public bool FromMe { get; set; }
     [BsonElement("isAiGenerated")] public bool IsAiGenerated { get; set; }
+    [BsonElement("isViewOnce")] public bool IsViewOnce { get; set; }
     [BsonElement("text")] public required string Text { get; set; }
     /// <summary>True when the Node service stored the photo/sticker bytes in "whatsappMedia".</summary>
     [BsonElement("hasMedia")] public bool HasMedia { get; set; }
@@ -183,7 +184,7 @@ public sealed record WhatsAppMessageDto(
     string MessageId, string ChatId, string? ChatName, bool FromMe, bool IsAiGenerated, bool IsGroup, string Text,
     string? QuotedMessageId, string? QuotedText, IReadOnlyList<WhatsAppReactionDto> Reactions, DateTime Timestamp, bool HasMedia = false,
     string? MediaKind = null, string? MimeType = null, string? FileName = null, int? MediaSeconds = null, bool VoiceNote = false,
-    int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false);
+    int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false, bool IsViewOnce = false);
 public sealed record WhatsAppChatDto(string ChatId, string? ChatName, bool IsGroup, string LastMessagePreview, DateTime LastMessageAt, int UnreadCount,
     bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null);
 public sealed record SendWhatsAppMessageRequest(string Text, string? QuotedMessageId = null);
@@ -1547,7 +1548,7 @@ public static class IntegrationsModule
     private static WhatsAppMessageDto ToMessageDto(WhatsAppMessage m, bool isGroup) => new(
         m.MessageId, m.ChatId, m.ChatName, m.FromMe, m.IsAiGenerated, isGroup, m.Text,
         m.QuotedMessageId, m.QuotedText, m.Reactions.Select(r => new WhatsAppReactionDto(r.By, r.Emoji)).ToList(), m.Timestamp, m.HasMedia,
-        m.MediaKind, m.MimeType, m.FileName, m.MediaSeconds, m.VoiceNote, m.Status, m.Deleted, m.Edited, m.Starred);
+        m.MediaKind, m.MimeType, m.FileName, m.MediaSeconds, m.VoiceNote, m.Status, m.Deleted, m.Edited, m.Starred, m.IsViewOnce);
 }
 
 /// <summary>Tiny DI-bindable wrapper so endpoint handlers can take the caller's user id as a parameter like any other service.</summary>

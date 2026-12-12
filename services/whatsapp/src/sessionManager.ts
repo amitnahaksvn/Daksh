@@ -13,6 +13,7 @@ import {
 import { removeAllCredentials, useMongoAuthState } from "./authStateMongo.js";
 import { contactsCollection, messagesCollection } from "./db.js";
 import { reportEvent } from "./apiClient.js";
+import { isViewOnceMessage } from "./messageContent.js";
 import {
   STATUS, applyEdit, detectMedia, forgetProfilePicture, getProfilePicture, handleProtocolMessage, markRevoked, mediaLimit,
   onMessagesUpdate, onReceipts, saveContacts, saveLidMapping, saveMediaBytes, storeMedia, type MediaKind,
@@ -302,6 +303,7 @@ async function persistMessage(
   const timestamp = m.messageTimestamp ? new Date(Number(m.messageTimestamp) * 1000) : new Date();
   const contextInfo = extractContextInfo(m.message);
   const media = detectMedia(m.message);
+  const isViewOnce = isViewOnceMessage(m);
   const doc = {
     connectionId,
     messageId: m.key.id,
@@ -311,6 +313,7 @@ async function persistMessage(
     participant: m.key.participant ?? undefined,
     fromMe,
     isAiGenerated: fromMe && isAiGenerated,
+    isViewOnce,
     text,
     quotedMessageId: contextInfo?.stanzaId ?? undefined,
     quotedText: contextInfo?.quotedMessage ? extractMessageText(contextInfo.quotedMessage) : undefined,
@@ -380,9 +383,9 @@ async function onMessagesUpsert(
       await onReaction(db, connectionId, m);
       continue;
     }
-    // WhatsApp never sends a view-once photo or video to a linked device, only a marker that one arrived. Without this
-    // the message would vanish; like WhatsApp Web, say it is there and can be opened on the phone.
-    const text = extractMessageText(m.message) || ((m.key as { isViewOnce?: boolean }).isViewOnce ? VIEW_ONCE_TEXT : "");
+    // When WhatsApp withholds view-once media from this linked device, it sends only a marker. Keep that
+    // message visible; if media content is present, persistMessage/storeMedia handles it like other media.
+    const text = extractMessageText(m.message) || (isViewOnceMessage(m) ? VIEW_ONCE_TEXT : "");
     const stored = await persistMessage(db, connectionId, m, text);
     if (!stored) continue;
     // Awaited before reporting so the API can tell a business contact apart on the very first message.

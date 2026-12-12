@@ -9,7 +9,7 @@ vi.mock("./ChatAvatar", () => ({ ChatAvatar: () => null }));
 
 const chat: WhatsAppChat = { chatId: "1@lid", chatName: "Yaashicca", isGroup: false, lastMessagePreview: "", lastMessageAt: new Date().toISOString(), unreadCount: 0 };
 const msg = (over: Partial<WhatsAppMessage>): WhatsAppMessage => ({
-  messageId: "m1", chatId: "1@lid", chatName: null, fromMe: true, isAiGenerated: false, isGroup: false, text: "hello", quotedMessageId: null, quotedText: null,
+  messageId: "m1", chatId: "1@lid", chatName: null, fromMe: true, isAiGenerated: false, isViewOnce: false, isGroup: false, text: "hello", quotedMessageId: null, quotedText: null,
   reactions: [], timestamp: new Date().toISOString(), hasMedia: false, mediaKind: null, mimeType: null, fileName: null, mediaSeconds: null, voiceNote: false,
   status: 2, deleted: false, edited: false, starred: false, ...over,
 });
