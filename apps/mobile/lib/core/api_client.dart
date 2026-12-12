@@ -10,7 +10,7 @@ part 'chat_api.dart';
 
 /// Base URL of the Daksh API. Override with --dart-define=API_URL=...
 /// (Android emulators reach the host machine at 10.0.2.2). Defaults to the hosted API.
-const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://daksh-api.salmonmushroom-0ed2f93e.centralindia.azurecontainerapps.io');
+const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://api.140-245-242-128.sslip.io');
 
 /// Local development only; the API ignores this unless Auth__Mode=Development.
 const devUser = String.fromEnvironment('DEV_USER', defaultValue: '');
@@ -187,11 +187,24 @@ class ChatAccount {
   final String connectionId, name;
 }
 
+/// A shared place in a chat.
+class ChatLocation {
+  ChatLocation(this.latitude, this.longitude, this.name);
+  final double latitude, longitude;
+  final String? name;
+}
+
 /// A chat in Telegram or WhatsApp.
 class ChatSummary {
-  ChatSummary(this.chatId, this.name, this.isGroup, this.preview, this.unread, {this.pinned = false, this.archived = false, this.mutedUntil});
+  ChatSummary(this.chatId, this.name, this.isGroup, this.preview, this.unread, {this.pinned = false, this.archived = false, this.mutedUntil, this.isChannel = false, this.lastStatus});
   final String chatId, name, preview;
   final bool isGroup, pinned, archived;
+
+  /// A broadcast channel: read-only.
+  final bool isChannel;
+
+  /// Delivery state of the last message, when it is yours.
+  final int? lastStatus;
   final int unread;
   final DateTime? mutedUntil;
   bool get muted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
@@ -221,7 +234,11 @@ class ChatMessage {
     this.edited = false,
     this.starred = false,
     this.voiceNote = false,
+    this.mimeType,
+    this.location,
   });
+  final String? mimeType;
+  final ChatLocation? location;
   final bool fromMe, deleted, edited, starred, voiceNote;
   final String text, id;
   final DateTime? at;
@@ -405,7 +422,8 @@ class DakshApi {
       for (final c in list.cast<Map<String, dynamic>>())
         ChatSummary(c['chatId'] as String, ((c['name'] ?? c['chatName']) as String?) ?? (c['chatId'] as String), c['isGroup'] == true,
             (c['lastMessagePreview'] as String?) ?? '', (c['unreadCount'] as num?)?.toInt() ?? 0,
-            pinned: c['pinned'] == true, archived: c['archived'] == true, mutedUntil: DateTime.tryParse((c['mutedUntil'] as String?) ?? '')?.toLocal()),
+            pinned: c['pinned'] == true, archived: c['archived'] == true, mutedUntil: DateTime.tryParse((c['mutedUntil'] as String?) ?? '')?.toLocal(),
+            isChannel: c['isChannel'] == true, lastStatus: (c['lastMessageStatus'] as num?)?.toInt()),
     ];
   }
 
@@ -440,7 +458,17 @@ class DakshApi {
       edited: m['edited'] == true,
       starred: m['starred'] == true,
       voiceNote: m['voiceNote'] == true,
+      mimeType: m['mimeType'] as String?,
+      location: _location(m['location']),
     );
+  }
+
+  static ChatLocation? _location(Object? raw) {
+    if (raw is! Map) return null;
+    final lat = (raw['latitude'] as num?)?.toDouble(), lng = (raw['longitude'] as num?)?.toDouble();
+    if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) return null;
+    final name = raw['name'] as String?;
+    return ChatLocation(lat, lng, name == null || name.isEmpty ? null : name);
   }
 
   Future<void> sendChatMessage(String appKey, String connectionId, String chatId, String text, {String? replyToId}) =>

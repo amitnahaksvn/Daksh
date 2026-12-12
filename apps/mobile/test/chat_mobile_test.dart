@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:daksh_mobile/core/api_client.dart';
 import 'package:daksh_mobile/core/files.dart';
+import 'package:daksh_mobile/features/chat_parts.dart';
 import 'package:http/http.dart' as http;
 import 'package:daksh_mobile/core/providers.dart';
 import 'package:daksh_mobile/features/chat_window.dart';
@@ -176,7 +177,64 @@ void main() {
       expect(find.text('This message was deleted'), findsOneWidget);
       expect(find.byType(Image), findsOneWidget); // the photo is shown in place
       expect(find.text('plan.pdf'), findsOneWidget); // a document is a tappable file
-      expect(find.textContaining('✓✓'), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == 'Delivered'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('a photo opens full screen over the chat and closes again', (tester) async {
+      await _pump(tester, _server(), ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: _raj));
+      // The picture has no size until it is decoded, which needs real time in a test.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoViewer), findsOneWidget);
+      await tester.tap(find.byTooltip('Close photo'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoViewer), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('swiping a message right replies to it', (tester) async {
+      await _pump(tester, _server(), ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: _raj));
+      await tester.drag(find.text('Sounds good'), const Offset(120, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Replying: Sounds good'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('a shared location shows a map card that opens Maps, instead of the label', (tester) async {
+      final opened = <String>[];
+      final s = FakeServer({
+        'GET $_wa/chats/raj%40s.whatsapp.net/messages': (_) => [_msg('l1', '📍 Location', extra: {'location': {'latitude': 12.9716, 'longitude': 77.5946}})],
+        'GET $_wa/chats/raj%40s.whatsapp.net/presence': (_) => {'state': 'unknown'},
+        'POST $_wa/chats/raj%40s.whatsapp.net/read': (_) => null,
+      });
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(s.api), linkOpenerProvider.overrideWithValue((url) async {
+          opened.add(url);
+          return true;
+        })],
+        child: MaterialApp(home: ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: _raj)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('📍 Location'), findsNothing);
+      await tester.tap(find.text('Open in Maps'));
+      expect(opened, ['https://www.google.com/maps/search/?api=1&query=12.971600,77.594600']);
+      await _close(tester);
+    });
+
+    testWidgets('a channel is read-only: no composer and no reply', (tester) async {
+      await _pump(tester, _server(), ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: ChatSummary('raj@s.whatsapp.net', 'News', false, '', 0, isChannel: true)));
+      expect(find.byTooltip('Send'), findsNothing);
+      expect(find.textContaining('This is a channel'), findsOneWidget);
+      await tester.longPress(find.text('Sounds good'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reply'), findsNothing);
+      expect(find.text('Edit'), findsNothing);
       await _close(tester);
     });
 

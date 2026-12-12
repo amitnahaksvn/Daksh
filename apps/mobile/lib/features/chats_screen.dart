@@ -7,6 +7,7 @@ import '../core/api_client.dart';
 import '../core/links.dart';
 import '../core/providers.dart';
 import '../core/widgets.dart';
+import 'chat_parts.dart';
 import 'chat_window.dart';
 import 'whatsapp_assistant_screen.dart';
 import 'provider_widgets.dart' show errorText;
@@ -229,9 +230,12 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
                               itemBuilder: (context, i) {
                                 final c = visible[i];
                                 return ListTile(
-                                  leading: CircleAvatar(child: Icon(c.isGroup ? Icons.group : Icons.person)),
+                                  leading: CircleAvatar(child: Icon(c.isChannel ? Icons.campaign : c.isGroup ? Icons.group : Icons.person)),
                                   title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  subtitle: Text(c.preview, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  subtitle: Row(children: [
+                                    if (c.lastStatus != null) Padding(padding: const EdgeInsets.only(right: 4), child: MessageTicks(c.lastStatus)),
+                                    Expanded(child: Text(c.isChannel ? 'Channel · ${c.preview}' : c.preview, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                                  ]),
                                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                                     if (c.pinned) const Icon(Icons.push_pin, size: 16),
                                     if (c.muted) const Icon(Icons.notifications_off, size: 16),

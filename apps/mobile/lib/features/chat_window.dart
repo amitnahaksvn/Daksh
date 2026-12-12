@@ -9,6 +9,7 @@ import '../core/api_client.dart';
 import '../core/files.dart';
 import '../core/links.dart';
 import '../core/providers.dart';
+import 'chat_parts.dart';
 import 'provider_widgets.dart';
 
 const _reactions = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -27,6 +28,8 @@ class ChatWindow extends ConsumerStatefulWidget {
 
 class _ChatWindowState extends ConsumerState<ChatWindow> {
   final _text = TextEditingController();
+  final _scroll = ScrollController();
+  bool _away = false;
   List<ChatMessage>? _messages;
   String? _error;
   String _presence = '';
@@ -36,6 +39,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
   late bool _pinned = widget.chat.pinned, _archived = widget.chat.archived;
 
   bool get _wa => widget.app == 'whatsapp';
+  bool get _channel => widget.chat.isChannel;
   // Kept as a field: `ref` cannot be read once the screen is closing, and leaving must still say we stopped typing.
   late final DakshApi _api = ref.read(apiProvider);
   String get _cid => widget.connectionId;
@@ -45,6 +49,10 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
   void initState() {
     super.initState();
     _load();
+    _scroll.addListener(() {
+      final away = _scroll.offset > 240;
+      if (away != _away) setState(() => _away = away);
+    });
     _api.chatMarkRead(widget.app, _cid, _chatId).catchError((Object _) {});
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
   }
@@ -55,12 +63,23 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
     _typingOff?.cancel();
     if (_typing) _api.chatTyping(widget.app, _cid, _chatId, false);
     _text.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   void _say(String m) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
+
+  // The list is reversed, so offset 0 is the newest message.
+  void _toBottom() {
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+  }
+
+  void _reply(ChatMessage m) => setState(() {
+        _replyTo = m;
+        _editing = null;
+      });
 
   Future<void> _load() async {
     try {
@@ -108,6 +127,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
         _editing = null;
       });
       await _load();
+      _toBottom();
     } catch (e) {
       _say(errorText(e));
     } finally {
@@ -139,19 +159,19 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
       builder: (c) => SafeArea(
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Padding(
+            if (!_channel) Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                 for (final e in _reactions) InkWell(onTap: () => Navigator.pop(c, 'react:$e'), child: Padding(padding: const EdgeInsets.all(8), child: Text(e, style: const TextStyle(fontSize: 26)))),
               ]),
             ),
             const Divider(height: 1),
-            ListTile(leading: const Icon(Icons.reply), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
+            if (!_channel) ListTile(leading: const Icon(Icons.reply), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
             if (m.text.isNotEmpty) ListTile(leading: const Icon(Icons.copy), title: const Text('Copy'), onTap: () => Navigator.pop(c, 'copy')),
             ListTile(leading: const Icon(Icons.forward), title: const Text('Forward'), onTap: () => Navigator.pop(c, 'forward')),
             ListTile(leading: Icon(m.starred ? Icons.star : Icons.star_border), title: Text(m.starred ? 'Remove star' : 'Star'), onTap: () => Navigator.pop(c, 'star')),
             if (m.text.isNotEmpty) ListTile(leading: const Icon(Icons.translate), title: const Text('Translate'), onTap: () => Navigator.pop(c, 'translate')),
-            if (m.fromMe && m.text.isNotEmpty && !m.hasMedia) ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit'), onTap: () => Navigator.pop(c, 'edit')),
+            if (!_channel && m.fromMe && m.text.isNotEmpty && !m.hasMedia) ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit'), onTap: () => Navigator.pop(c, 'edit')),
             ListTile(leading: const Icon(Icons.delete_outline), title: const Text('Delete…'), onTap: () => Navigator.pop(c, 'delete')),
           ]),
         ),
@@ -165,10 +185,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
       } else {
         switch (choice) {
           case 'reply':
-            setState(() {
-              _replyTo = m;
-              _editing = null;
-            });
+            _reply(m);
           case 'copy':
             await Clipboard.setData(ClipboardData(text: m.text));
             _say('Copied.');
@@ -200,7 +217,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
       context: context,
       builder: (c) => SimpleDialog(title: const Text('Delete message'), children: [
         SimpleDialogOption(onPressed: () => Navigator.pop(c, 'me'), child: const Text('Delete for me')),
-        if (m.fromMe) SimpleDialogOption(onPressed: () => Navigator.pop(c, 'all'), child: const Text('Delete for everyone')),
+        if (!_channel && m.fromMe) SimpleDialogOption(onPressed: () => Navigator.pop(c, 'all'), child: const Text('Delete for everyone')),
         SimpleDialogOption(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
       ]),
     );
@@ -210,7 +227,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
   }
 
   Future<void> _forward(ChatMessage m) async {
-    final targets = widget.others.where((c) => c.chatId != _chatId).toList();
+    final targets = widget.others.where((c) => c.chatId != _chatId && !c.isChannel).toList();
     if (targets.isEmpty) return _say('You have no other chats to forward to.');
     final to = await showDialog<ChatSummary>(
       context: context,
@@ -319,11 +336,6 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
 
   String get _appPath => widget.app;
 
-  String _tick(ChatMessage m) {
-    if (!m.fromMe || m.status == null) return '';
-    return m.status! >= 3 ? ' ✓✓' : m.status! >= 2 ? ' ✓✓' : ' ✓';
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -345,7 +357,7 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
               const PopupMenuItem(value: 'mute168', child: Text('Mute for a week')),
               const PopupMenuItem(value: 'unmute', child: Text('Unmute')),
               const PopupMenuItem(value: 'summary', child: Text('Summarise this chat')),
-              const PopupMenuItem(value: 'suggest', child: Text('Suggest a reply')),
+              if (!_channel) const PopupMenuItem(value: 'suggest', child: Text('Suggest a reply')),
               if (!_wa) const PopupMenuItem(value: 'earlier', child: Text('Load earlier messages')),
               if (_wa) const PopupMenuItem(value: 'disappear', child: Text('Disappearing messages: 24 hours')),
               if (_wa) const PopupMenuItem(value: 'appear', child: Text('Disappearing messages: off')),
@@ -362,12 +374,19 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
               ? Center(child: _error != null ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!)) : const CircularProgressIndicator())
               : messages.isEmpty
                   ? const Center(child: Text('No messages yet.'))
-                  : ListView.builder(
-                      reverse: true,
-                      padding: const EdgeInsets.all(12),
-                      itemCount: messages.length,
-                      itemBuilder: (_, i) => _bubble(messages[messages.length - 1 - i], scheme),
-                    ),
+                  : Stack(children: [
+                      ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.all(12),
+                        itemCount: messages.length,
+                        itemBuilder: (_, i) {
+                          final m = messages[messages.length - 1 - i];
+                          return SwipeToReply(key: ValueKey(m.id), onReply: _channel || m.deleted || m.id.isEmpty ? null : () => _reply(m), child: _bubble(m, scheme));
+                        },
+                      ),
+                      if (_away) Positioned(right: 12, bottom: 8, child: FloatingActionButton.small(tooltip: 'Jump to latest', onPressed: _toBottom, child: const Icon(Icons.keyboard_double_arrow_down))),
+                    ]),
         ),
         if (_replyTo != null || _editing != null)
           Container(
@@ -388,7 +407,9 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
               ),
             ]),
           ),
-        SafeArea(
+        if (_channel)
+          SafeArea(top: false, child: Padding(padding: const EdgeInsets.all(12), child: Text('This is a channel. You can read its posts here but not reply.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))))
+        else SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
@@ -435,18 +456,22 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
                 child: Text(m.quotedText!, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
               ),
             if (m.hasMedia) _MediaView(app: widget.app, connectionId: _cid, chatId: _chatId, message: m),
+            if (m.location != null && !m.deleted) LocationCard(location: m.location!, onTap: () => ref.read(linkOpenerProvider)(mapsUrl(m.location!))),
             if (m.deleted)
               Text('This message was deleted', style: TextStyle(fontStyle: FontStyle.italic, color: scheme.onSurfaceVariant))
-            else if (m.text.isNotEmpty)
+            else if (m.text.isNotEmpty && !(m.location != null && m.text.startsWith('📍')))
               Text(m.text)
-            else if (!m.hasMedia)
+            else if (!m.hasMedia && m.location == null)
               const Text('(empty)'),
             if (m.reactions.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Wrap(spacing: 4, children: [for (final r in m.reactions) Text('${r.emoji}${r.count > 1 ? ' ${r.count}' : ''}', style: const TextStyle(fontSize: 13))]),
               ),
-            Text('${m.starred ? '★ ' : ''}${m.at == null ? '' : TimeOfDay.fromDateTime(m.at!).format(context)}${m.edited ? ' · edited' : ''}${_tick(m)}', style: muted),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('${m.starred ? '★ ' : ''}${m.at == null ? '' : TimeOfDay.fromDateTime(m.at!).format(context)}${m.edited ? ' · edited' : ''}', style: muted),
+              if (m.fromMe && m.status != null) Padding(padding: const EdgeInsets.only(left: 4), child: MessageTicks(m.status)),
+            ]),
           ]),
         ),
       ),
@@ -467,7 +492,9 @@ class _MediaViewState extends ConsumerState<_MediaView> {
   Future<List<int>>? _image;
   bool _busy = false;
 
-  bool get _isImage => const {'image', 'photo', 'sticker'}.contains(widget.message.mediaKind);
+  bool get _isImage =>
+      const {'image', 'photo', 'sticker'}.contains(widget.message.mediaKind) ||
+      (widget.message.mediaKind == 'document' && const {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}.contains(widget.message.mimeType));
 
   @override
   void initState() {
@@ -488,6 +515,8 @@ class _MediaViewState extends ConsumerState<_MediaView> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  void _view(Uint8List bytes) => Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => PhotoViewer(bytes: bytes, onOpenElsewhere: _open)));
 
   Widget _chip() {
     final m = widget.message;
@@ -511,11 +540,12 @@ class _MediaViewState extends ConsumerState<_MediaView> {
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) return const SizedBox(height: 60, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
         if (snap.hasError) return _chip();
+        final bytes = Uint8List.fromList(snap.data!);
         return InkWell(
-          onTap: _busy ? null : _open,
+          onTap: () => _view(bytes),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: Image.memory(Uint8List.fromList(snap.data!), height: 200, fit: BoxFit.cover, errorBuilder: (_, _, _) => _chip()),
+            child: Image.memory(bytes, height: 200, fit: BoxFit.cover, errorBuilder: (_, _, _) => _chip()),
           ),
         );
       },
