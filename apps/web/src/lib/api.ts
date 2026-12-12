@@ -160,7 +160,7 @@ export type ConnectionStatusDto = {
   autoReplyInGroups: boolean;
 };
 export type TelegramLoginState = { status: ConnectionStatusValue; qr: string | null; expiresAt: string | null; passwordRequired: boolean; error: string | null };
-export type TelegramChat = { chatId: string; name: string; isGroup: boolean; lastMessagePreview: string | null; lastMessageAt: string | null; unreadCount: number; pinned?: boolean; archived?: boolean; mutedUntil?: string | null };
+export type TelegramChat = { chatId: string; name: string; isGroup: boolean; lastMessagePreview: string | null; lastMessageAt: string | null; unreadCount: number; pinned?: boolean; archived?: boolean; mutedUntil?: string | null; lastMessageStatus?: number | null; isChannel?: boolean };
 export type TelegramMessage = { messageId: string; chatId: string; fromMe: boolean; isAiGenerated: boolean; senderName: string | null; text: string; timestamp: string; hasMedia?: boolean;
   mediaKind?: "photo" | "video" | "audio" | "voice" | "document" | "sticker" | null; mimeType?: string | null; fileName?: string | null;
   /** Outgoing only: 1 pending, 2 sent, 4 read. */
@@ -199,6 +199,8 @@ export type WhatsAppChat = {
   chatId: string;
   chatName: string | null;
   isGroup: boolean;
+  /** Delivery state of the last message when it is ours: 1 sending, 2 sent, 3 delivered, 4 read. */
+  lastMessageStatus?: number | null;
   lastMessagePreview: string;
   lastMessageAt: string;
   unreadCount: number;

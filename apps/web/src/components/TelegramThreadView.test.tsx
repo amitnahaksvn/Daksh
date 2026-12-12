@@ -30,6 +30,18 @@ describe("Telegram thread", () => {
     await waitFor(() => expect(api.markTelegramChatRead).toHaveBeenCalledWith("c1", "42"));
   });
 
+  it("shows a channel read-only: no composer, reply or react", async () => {
+    vi.spyOn(api, "telegramMessages").mockResolvedValue([msg({ fromMe: false, text: "News" })]);
+    vi.spyOn(api, "telegramPresence").mockResolvedValue({ state: "unknown" });
+    vi.spyOn(api, "markTelegramChatRead").mockResolvedValue(undefined);
+    render(<TelegramThreadView connectionId="c1" chat={{ ...chat, isChannel: true }} />);
+    await screen.findByText("News");
+    expect(screen.queryByPlaceholderText("Write a message…")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Message options" }));
+    expect(screen.queryByRole("menuitem", { name: "Reply" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "React" })).toBeNull();
+  });
+
   it("shows a tombstone for a deleted message", async () => {
     mount([msg({ fromMe: false, deleted: true, text: "This message was deleted" })]);
     expect(await screen.findByText(/This message was deleted/)).toBeTruthy();

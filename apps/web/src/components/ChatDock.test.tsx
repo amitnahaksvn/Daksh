@@ -7,6 +7,7 @@ vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; chil
 vi.mock("@/lib/signalr", () => ({ getIntegrationsHub: () => ({ on: vi.fn(), off: vi.fn() }) }));
 vi.mock("@/components/WhatsAppChatsPanel", () => ({ ChatThread: () => null, chatDisplayName: (c: { chatName: string | null }) => c.chatName ?? "?" }));
 vi.mock("@/components/TelegramChatsPanel", () => ({ TelegramThread: () => null }));
+vi.mock("@/components/WhatsAppThread", () => ({ MessageTicks: ({ status }: { status: number | null }) => (status ? <i>ticks {status}</i> : null) }));
 vi.mock("@/components/ChatAvatar", () => ({ ChatAvatar: () => null }));
 vi.mock("@/components/integrations", () => ({ BrandIcon: () => null, BrandTile: () => null }));
 
@@ -109,6 +110,14 @@ describe("Chats panel stays put", () => {
     chats.mockResolvedValue([{ ...chat, unreadCount: 3, mutedUntil: new Date(Date.now() + 3600000).toISOString() }] as never);
     await tick(8100);
     expect(screen.getByRole("button", { name: "Expand chats" })).toBeTruthy(); // muted: shown on the strip, but does not pull it open
+  });
+
+  it("shows ticks on a row only when the last message is ours", async () => {
+    vi.spyOn(api, "appConnections").mockImplementation((key) => Promise.resolve((key === "whatsapp" ? detail("Connected") : [])));
+    vi.spyOn(api, "whatsAppChats").mockResolvedValue([{ ...chat, lastMessageStatus: 3 }, { ...chat, chatId: "2@s.whatsapp.net", chatName: "Bee" }] as never);
+    render(<ChatDock />);
+    await tick(10);
+    expect(screen.getAllByText(/^ticks/).map((e) => e.textContent)).toEqual(["ticks 3"]);
   });
 
   it("shows a separate group for each account, with that account's chats", async () => {

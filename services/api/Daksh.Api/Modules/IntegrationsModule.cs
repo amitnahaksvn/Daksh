@@ -186,7 +186,7 @@ public sealed record WhatsAppMessageDto(
     string? MediaKind = null, string? MimeType = null, string? FileName = null, int? MediaSeconds = null, bool VoiceNote = false,
     int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false, bool IsViewOnce = false);
 public sealed record WhatsAppChatDto(string ChatId, string? ChatName, bool IsGroup, string LastMessagePreview, DateTime LastMessageAt, int UnreadCount,
-    bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null);
+    bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null, int? LastMessageStatus = null);
 public sealed record SendWhatsAppMessageRequest(string Text, string? QuotedMessageId = null);
 public sealed record SendNewWhatsAppMessageRequest(string To, string Text);
 public sealed record ReactToWhatsAppMessageRequest(string Emoji);
@@ -1415,7 +1415,8 @@ public static class IntegrationsModule
                 var name = PickChatName(g.Key, saved, selfChosen, g.Select(m => (m.FromMe, m.ChatName)));
                 prefs.TryGetValue(g.Key, out var pref);
                 return new WhatsAppChatDto(g.Key, name, WhatsAppChat.IsGroup(g.Key), latest.Text, latest.Timestamp, unread,
-                    pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil);
+                    pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil,
+                    latest.FromMe && !latest.Deleted ? latest.Status : null); // ticks belong to our own last message only
             })
             .OrderByDescending(c => c.Pinned).ThenByDescending(c => c.LastMessageAt);
 

@@ -21,6 +21,8 @@ public sealed class TelegramMessage
     public required string ChatId { get; set; }
     public string? ChatName { get; set; }
     public bool IsGroup { get; set; }
+    /// <summary>A broadcast channel: read-only, and never answered, notified or fed to the assistant.</summary>
+    public bool IsChannel { get; set; }
     public required string MessageId { get; set; }
     public bool FromMe { get; set; }
     /// <summary>True only for replies Daksha's AI wrote — lets auto-reply tell "you answered" from "the AI answered".</summary>
@@ -49,7 +51,7 @@ public sealed class TelegramMessage
 public sealed record TelegramPasswordRequest(string? Password);
 public sealed record TelegramSendRequest(string? Text, string? ReplyToId = null);
 public sealed record TelegramChatDto(string ChatId, string Name, bool IsGroup, string? LastMessagePreview, DateTime? LastMessageAt, int UnreadCount,
-    bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null);
+    bool Pinned = false, bool Archived = false, DateTime? MutedUntil = null, int? LastMessageStatus = null, bool IsChannel = false);
 public sealed record TelegramReactionDto(string Emoji, int Count, bool Mine);
 public sealed record TelegramMessageDto(string MessageId, string ChatId, bool FromMe, bool IsAiGenerated, string? SenderName, string Text, DateTime Timestamp, bool HasMedia = false,
     string? MediaKind = null, string? MimeType = null, string? FileName = null, int? Status = null, bool Deleted = false, bool Edited = false, bool Starred = false,
@@ -61,7 +63,7 @@ public sealed record TelegramState(string Status, string? Qr, DateTime? ExpiresA
 public sealed record TelegramInternalEvent(
     string ConnectionId, string EventType, string? Status, string? AccountIdentifier, string? Error,
     string? MessageId, string? ChatId, string? ChatName, bool IsGroup, bool FromMe, string? SenderName,
-    string? Text, DateTime? Timestamp, bool History, bool HasMedia = false, string? MediaKind = null, string? MimeType = null, string? FileName = null, string? ReplyToId = null, string? SelfChatId = null);
+    string? Text, DateTime? Timestamp, bool History, bool HasMedia = false, string? MediaKind = null, string? MimeType = null, string? FileName = null, string? ReplyToId = null, string? SelfChatId = null, bool IsChannel = false);
 
 /// <summary>Talks to the Telegram Node service (GramJS / MTProto), which holds each user's signed-in session.</summary>
 public sealed class TelegramIntegrationProvider(HttpClient http) : IIntegrationProvider
@@ -259,8 +261,10 @@ public static class TelegramIntegrationModule
     {
         var connection = await OwnedAsync(db, connectionId, who.UserId, ct);
         if (connection is null) return Results.NotFound();
-        var recent = await db.GetCollection<TelegramMessage>("telegramMessages")
-            .Find(m => m.ConnectionId == connectionId && !m.Hidden).SortByDescending(m => m.Timestamp).Limit(1500).ToListAsync(ct);
+        var messages = db.GetCollection<TelegramMessage>("telegramMessages");
+        // Channels are read separately so that a busy one cannot push the person's own chats out of the list.
+        var recent = await messages.Find(m => m.ConnectionId == connectionId && !m.Hidden && m.IsChannel != true).SortByDescending(m => m.Timestamp).Limit(1500).ToListAsync(ct);
+        recent.AddRange(await messages.Find(m => m.ConnectionId == connectionId && !m.Hidden && m.IsChannel == true).SortByDescending(m => m.Timestamp).Limit(1500).ToListAsync(ct));
         var prefs = (await db.GetCollection<WhatsAppChatPref>("telegramChatPrefs").Find(p => p.ConnectionId == connectionId).ToListAsync(ct)).ToDictionary(p => p.ChatId);
         var lastViewed = connection.LastViewedAt ?? DateTime.MinValue;
         var chats = recent.GroupBy(m => m.ChatId).Select(g =>
@@ -268,7 +272,7 @@ public static class TelegramIntegrationModule
             var last = g.First();
             var name = g.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.ChatName))?.ChatName ?? g.Key;
             prefs.TryGetValue(g.Key, out var pref);
-            return new TelegramChatDto(g.Key, name, last.IsGroup, last.Text, last.Timestamp, g.Count(m => !m.FromMe && m.Timestamp > lastViewed), pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil);
+            return new TelegramChatDto(g.Key, name, last.IsGroup, last.Text, last.Timestamp, g.Count(m => !m.FromMe && m.Timestamp > lastViewed), pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil, last.FromMe && !last.Deleted ? last.Status : null, last.IsChannel);
         }).OrderByDescending(c => c.Pinned).ThenByDescending(c => c.LastMessageAt).ToList();
         return Results.Ok(chats);
     }
@@ -325,8 +329,14 @@ public static class TelegramIntegrationModule
         catch (HttpRequestException) { return Results.Problem(statusCode: 502, title: "The Telegram service is not running."); }
     }
 
+    internal const string ChannelReadOnly = "Channels are read-only in Daksha.";
+
+    internal static Task<bool> IsChannelAsync(IMongoDatabase db, string connectionId, string chatId, CancellationToken ct) =>
+        db.GetCollection<TelegramMessage>("telegramMessages").Find(m => m.ConnectionId == connectionId && m.ChatId == chatId && m.IsChannel == true).AnyAsync(ct);
+
     internal static async Task<TelegramMessageDto> SendAndStoreAsync(IMongoDatabase db, TelegramIntegrationProvider provider, string connectionId, string chatId, string text, bool isAiGenerated, CancellationToken ct, string? replyToId = null)
     {
+        if (await IsChannelAsync(db, connectionId, chatId, ct)) throw new InvalidOperationException(ChannelReadOnly);
         var (messageId, timestamp) = await provider.SendAsync(connectionId, chatId, text, ct, replyToId);
         var existing = await db.GetCollection<TelegramMessage>("telegramMessages").Find(m => m.ConnectionId == connectionId && m.ChatId == chatId).SortByDescending(m => m.Timestamp).Limit(1).FirstOrDefaultAsync(ct);
         var stored = new TelegramMessage
@@ -392,7 +402,7 @@ public static class TelegramIntegrationModule
 
         var stored = new TelegramMessage
         {
-            ConnectionId = connection.Id, ChatId = evt.ChatId, ChatName = evt.ChatName, IsGroup = evt.IsGroup, MessageId = evt.MessageId,
+            ConnectionId = connection.Id, ChatId = evt.ChatId, ChatName = evt.ChatName, IsGroup = evt.IsGroup, IsChannel = evt.IsChannel, MessageId = evt.MessageId,
             FromMe = evt.FromMe, SenderName = evt.SenderName, Text = evt.Text, HasMedia = evt.HasMedia, MediaKind = evt.MediaKind, MimeType = evt.MimeType, FileName = evt.FileName,
             ReplyToId = evt.ReplyToId, Status = evt.FromMe ? 2 : null, Timestamp = (evt.Timestamp ?? DateTime.UtcNow).ToUniversalTime(),
         };
@@ -403,6 +413,10 @@ public static class TelegramIntegrationModule
             if (!string.IsNullOrEmpty(evt.ChatName))
                 await db.GetCollection<TelegramMessage>("telegramMessages").UpdateOneAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.MessageId == evt.MessageId,
                     Builders<TelegramMessage>.Update.Set(m => m.ChatName, evt.ChatName), cancellationToken: ct);
+            // A post first stored without the channel flag (the API was older than the Telegram service) is put right here.
+            if (evt.IsChannel)
+                await db.GetCollection<TelegramMessage>("telegramMessages").UpdateManyAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.IsChannel != true,
+                    Builders<TelegramMessage>.Update.Set(m => m.IsChannel, true).Set(m => m.IsGroup, false), cancellationToken: ct);
             if (evt.HasMedia)
                 await db.GetCollection<TelegramMessage>("telegramMessages").UpdateOneAsync(m => m.ConnectionId == connection.Id && m.ChatId == evt.ChatId && m.MessageId == evt.MessageId,
                     Builders<TelegramMessage>.Update.Set(m => m.HasMedia, true), cancellationToken: ct);
@@ -413,6 +427,17 @@ public static class TelegramIntegrationModule
         if (evt.History) return Results.Ok();
 
         await connections.UpdateOneAsync(c => c.Id == connection.Id, Builders<IntegrationConnection>.Update.Set(c => c.LastActiveAt, DateTime.UtcNow), cancellationToken: ct);
+
+        // A channel post only refreshes the open screens: no alert, no tagging, no rules, no reply.
+        if (stored.IsChannel)
+        {
+            await IntegrationEvents.PublishAsync(hub, connection.UserId, "TelegramMessageReceived", new
+            {
+                connectionId = connection.Id, chatId = stored.ChatId, chatName = stored.ChatName, isGroup = false, fromMe = stored.FromMe,
+                messageId = stored.MessageId, timestamp = stored.Timestamp, notify = false,
+            }, ct);
+            return Results.Ok();
+        }
 
         // A message the owner types in their own "Saved Messages" may be a command ("busy for 2 hours", "buy milk"): do it and confirm there.
         if (!stored.IsGroup && !string.IsNullOrEmpty(connection.SelfChatId) && stored.ChatId == connection.SelfChatId

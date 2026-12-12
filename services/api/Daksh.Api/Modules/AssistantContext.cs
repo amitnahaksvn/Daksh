@@ -149,7 +149,7 @@ public static class AssistantContextBuilder
             {
                 var f = Builders<TelegramMessage>.Filter;
                 var rows = await db.GetCollection<TelegramMessage>("telegramMessages")
-                    .Find(f.In(m => m.ConnectionId, tgIds) & f.Eq(m => m.Hidden, false) & f.Eq(m => m.Deleted, false) & f.Or(chatSearch.Select(w => f.Regex(m => m.Text, new MongoDB.Bson.BsonRegularExpression(Regex.Escape(w), "i")))))
+                    .Find(f.In(m => m.ConnectionId, tgIds) & f.Ne(m => m.IsChannel, true) & f.Eq(m => m.Hidden, false) & f.Eq(m => m.Deleted, false) & f.Or(chatSearch.Select(w => f.Regex(m => m.Text, new MongoDB.Bson.BsonRegularExpression(Regex.Escape(w), "i")))))
                     .SortByDescending(m => m.Timestamp).Limit(12).ToListAsync(ct);
                 older.AddRange(rows.Select(m => (m.Timestamp, "Telegram", m.ChatName ?? m.ChatId, m.FromMe ? "Me" : (m.SenderName ?? m.ChatName ?? "Them"), m.Text)));
             }
@@ -316,7 +316,7 @@ public static class AssistantContextBuilder
     private static async Task<IEnumerable<ChatInfo>> TelegramChatsAsync(IMongoDatabase db, IntegrationConnection connection, CancellationToken ct)
     {
         var messages = await db.GetCollection<TelegramMessage>("telegramMessages")
-            .Find(m => m.ConnectionId == connection.Id && !m.Hidden && !m.Deleted).SortByDescending(m => m.Timestamp).Limit(400).ToListAsync(ct);
+            .Find(m => m.ConnectionId == connection.Id && !m.Hidden && !m.Deleted && m.IsChannel != true).SortByDescending(m => m.Timestamp).Limit(400).ToListAsync(ct);
         var viewed = connection.LastViewedAt ?? DateTime.MinValue;
         return messages.GroupBy(m => m.ChatId).Select(g =>
         {

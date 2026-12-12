@@ -6,13 +6,14 @@ import { BrandIcon, BrandTile } from "@/components/integrations";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { ChatThread, chatDisplayName } from "@/components/WhatsAppChatsPanel";
 import { TelegramThread } from "@/components/TelegramChatsPanel";
+import { MessageTicks } from "@/components/WhatsAppThread";
 import { api, type TelegramChat, type WhatsAppChat } from "@/lib/api";
 import { useHiddenChatConnections } from "@/lib/chatVisibility";
 import { getIntegrationsHub } from "@/lib/signalr";
 
 type Channel = "whatsapp" | "telegram";
 type Account = { channel: Channel; connectionId: string; name: string; chats: WhatsAppChat[] | TelegramChat[]; status: string; error: string | null };
-type Row = { channel: Channel; connectionId: string; chatId: string; name: string; isGroup: boolean; preview: string; at: string; unread: number; pinned?: boolean; muted?: boolean };
+type Row = { channel: Channel; connectionId: string; chatId: string; name: string; isGroup: boolean; isChannel?: boolean; preview: string; at: string; unread: number; status?: number | null; pinned?: boolean; muted?: boolean };
 
 const LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", telegram: "Telegram" };
 // The real brand marks (the same ones the Apps page uses).
@@ -106,6 +107,9 @@ export function ChatDock() {
     hub.on("WhatsAppMessageReceived", onEvent);
     hub.on("WhatsAppMessageSent", onEvent);
     hub.on("TelegramMessageReceived", onEvent);
+    // Ticks change (delivered, read) without a new message.
+    hub.on("WhatsAppMessageUpdated", onEvent);
+    hub.on("TelegramMessageUpdated", onEvent);
     return () => {
       clearTimeout(first);
       clearInterval(interval);
@@ -113,6 +117,8 @@ export function ChatDock() {
       hub.off("WhatsAppMessageReceived", onEvent);
       hub.off("WhatsAppMessageSent", onEvent);
       hub.off("TelegramMessageReceived", onEvent);
+      hub.off("WhatsAppMessageUpdated", onEvent);
+      hub.off("TelegramMessageUpdated", onEvent);
     };
   }, [refresh]);
 
@@ -149,8 +155,8 @@ export function ChatDock() {
         // With more than one account on an app, each group says whose it is.
         const label = accounts.filter((a) => a.channel === channel).length > 1 ? `${LABEL[channel]} · ${account.name}` : LABEL[channel];
         const rows: Row[] = channel === "whatsapp"
-          ? (account.chats as WhatsAppChat[]).filter((c) => !c.archived).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: chatDisplayName(c), isGroup: c.isGroup, preview: c.lastMessagePreview, at: c.lastMessageAt, unread: c.unreadCount, pinned: c.pinned, muted: Boolean(c.mutedUntil && new Date(c.mutedUntil).getTime() > Date.now()) }))
-          : (account.chats as TelegramChat[]).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: c.name, isGroup: c.isGroup, preview: c.lastMessagePreview ?? "", at: c.lastMessageAt ?? "", unread: c.unreadCount }));
+          ? (account.chats as WhatsAppChat[]).filter((c) => !c.archived).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: chatDisplayName(c), isGroup: c.isGroup, preview: c.lastMessagePreview, at: c.lastMessageAt, unread: c.unreadCount, status: c.lastMessageStatus, pinned: c.pinned, muted: Boolean(c.mutedUntil && new Date(c.mutedUntil).getTime() > Date.now()) }))
+          : (account.chats as TelegramChat[]).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: c.name, isGroup: c.isGroup, isChannel: c.isChannel, preview: c.lastMessagePreview ?? "", at: c.lastMessageAt ?? "", unread: c.unreadCount, status: c.lastMessageStatus }));
         const filtered = q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)) : rows;
         return { channel, label, connectionId: account.connectionId, rows: filtered, unread: rows.reduce((n, r) => n + r.unread, 0), status: account.status, error: account.error };
       });
@@ -322,10 +328,14 @@ export function ChatDock() {
                               <span className="flex items-center gap-1.5">
                                 <span className={`truncate text-sm ${r.unread > 0 ? "font-extrabold" : "font-semibold"}`}>{r.name}</span>
                                 {r.isGroup && <span className="ai-mono rounded-full bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-muted">GROUP</span>}
+                                {r.isChannel && <span className="ai-mono rounded-full bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-muted">CHANNEL</span>}
                                 {r.pinned && <span aria-label="Pinned" className="text-[10px]">📌</span>}
                                 {r.muted && <span aria-label="Muted" className="text-[10px]">🔕</span>}
                               </span>
-                              <span className={`block truncate text-xs ${r.unread > 0 ? "text-text" : "text-muted"}`}>{r.preview}</span>
+                              <span className={`flex items-center gap-1 text-xs ${r.unread > 0 ? "text-text" : "text-muted"}`}>
+                                <span className="flex shrink-0 empty:hidden"><MessageTicks status={r.status ?? null} /></span>
+                                <span className="truncate">{r.preview}</span>
+                              </span>
                             </span>
                             <span className="flex shrink-0 flex-col items-end gap-1">
                               <span className="text-[10px] text-muted">{shortTime(r.at)}</span>

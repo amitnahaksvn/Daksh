@@ -13,6 +13,8 @@ export type TelegramEvent = {
   chatId?: string;
   chatName?: string;
   isGroup?: boolean;
+  /** A broadcast channel: shown read-only. */
+  isChannel?: boolean;
   fromMe?: boolean;
   senderName?: string;
   text?: string;

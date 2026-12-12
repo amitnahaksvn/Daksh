@@ -43,6 +43,8 @@ public static class TelegramFeaturesModule
     private static IResult Fail(Exception ex, string title) =>
         ex is HttpRequestException ? Results.Problem(statusCode: 502, title: "The Telegram service is not running.") : Results.Problem(statusCode: 409, title: title, detail: ex.Message);
 
+    private static IResult ReadOnlyChannel() => Results.Problem(statusCode: 409, title: TelegramIntegrationModule.ChannelReadOnly);
+
     private static IMongoCollection<TelegramMessage> Messages(IMongoDatabase db) => db.GetCollection<TelegramMessage>("telegramMessages");
     private static string Path(string connectionId, string tail) => $"/sessions/{connectionId}/{tail}";
 
@@ -50,6 +52,7 @@ public static class TelegramFeaturesModule
         IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        if (await TelegramIntegrationModule.IsChannelAsync(db, connectionId, chatId, ct)) return ReadOnlyChannel();
         if (file is null || file.Length == 0) return Results.Problem(statusCode: 400, title: "Choose a file to send.");
         if (file.Length > MaxUploadBytes) return Results.Problem(statusCode: 413, title: "That file is too large to send (limit 14 MB).");
         using var ms = new MemoryStream();
@@ -135,6 +138,7 @@ public static class TelegramFeaturesModule
     private static async Task<IResult> DeleteAsync(string connectionId, string chatId, string messageId, TelegramDeleteRequest req, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        if (req.ForEveryone && await TelegramIntegrationModule.IsChannelAsync(db, connectionId, chatId, ct)) return ReadOnlyChannel();
         var filter = Builders<TelegramMessage>.Filter.Where(m => m.ConnectionId == connectionId && m.ChatId == chatId && m.MessageId == messageId);
         if (await Messages(db).Find(filter).AnyAsync(ct) is false) return Results.NotFound();
         try { await provider.CallAsync(Path(connectionId, "delete"), new { chatId, messageId, forEveryone = req.ForEveryone }, ct); }
@@ -150,6 +154,7 @@ public static class TelegramFeaturesModule
     private static async Task<IResult> EditAsync(string connectionId, string chatId, string messageId, TelegramEditRequest req, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        if (await TelegramIntegrationModule.IsChannelAsync(db, connectionId, chatId, ct)) return ReadOnlyChannel();
         if (string.IsNullOrWhiteSpace(req.Text)) return Results.Problem(statusCode: 400, title: "The message cannot be empty.");
         var message = await Messages(db).Find(m => m.ConnectionId == connectionId && m.ChatId == chatId && m.MessageId == messageId).FirstOrDefaultAsync(ct);
         if (message is null || !message.FromMe || message.Deleted) return Results.Problem(statusCode: 400, title: "Only your own messages can be edited.");
@@ -162,6 +167,7 @@ public static class TelegramFeaturesModule
     private static async Task<IResult> ForwardAsync(string connectionId, string chatId, string messageId, TelegramForwardRequest req, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        if (await TelegramIntegrationModule.IsChannelAsync(db, connectionId, req.ToChatId ?? "", ct)) return ReadOnlyChannel();
         if (string.IsNullOrWhiteSpace(req.ToChatId)) return Results.Problem(statusCode: 400, title: "Choose a chat to forward to.");
         try { await provider.CallAsync(Path(connectionId, "forward"), new { fromChatId = chatId, messageId, toChatId = req.ToChatId }, ct); }
         catch (Exception ex) { return Fail(ex, "Could not forward the message."); }
@@ -171,6 +177,7 @@ public static class TelegramFeaturesModule
     private static async Task<IResult> ReactAsync(string connectionId, string chatId, string messageId, TelegramReactRequest req, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        if (await TelegramIntegrationModule.IsChannelAsync(db, connectionId, chatId, ct)) return ReadOnlyChannel();
         try { await provider.CallAsync(Path(connectionId, "react"), new { chatId, messageId, emoji = req.Emoji }, ct); }
         catch (Exception ex) { return Fail(ex, "Could not react to the message."); }
         return Results.NoContent();

@@ -75,7 +75,7 @@ function nameOf(entity: unknown): string | undefined {
   return undefined;
 }
 
-/** Broadcast channels are one-way feeds — not conversations Daksha should list or answer. */
+/** Broadcast channels are one-way feeds: Daksha shows them read-only and never answers them. */
 function isBroadcast(entity: unknown): boolean {
   return entity instanceof Api.Channel && entity.broadcast === true;
 }
@@ -105,9 +105,10 @@ function mediaLabel(msg: Api.Message): string | undefined {
 }
 
 /** Downloads the attachment once and keeps it in "telegramMedia" so the thread can show or play it. Best-effort. */
-async function storeMedia(db: Db, connectionId: string, msg: Api.Message): Promise<boolean> {
+async function storeMedia(db: Db, connectionId: string, msg: Api.Message, picturesOnly: boolean): Promise<boolean> {
   const info = mediaInfo(msg);
   if (!info || !msg.id || msg.chatId === undefined) return false;
+  if (picturesOnly && info.kind !== "photo" && info.kind !== "sticker") return false;
   if (info.mimeType === "application/x-tgsticker") return false; // animated stickers are not viewable as an image
   const limit = info.kind === "photo" || info.kind === "sticker" ? MAX_PHOTO_BYTES : MAX_FILE_BYTES;
   if (info.size > limit) return false;
@@ -128,18 +129,20 @@ async function reportMessage(db: Db, connectionId: string, msg: Api.Message, his
   const text = msg.message || mediaLabel(msg);
   if (!text || !msg.id || msg.chatId === undefined) return;
   const chat = await msg.getChat().catch(() => undefined);
-  if (isBroadcast(chat)) return;
+  const isChannel = isBroadcast(chat);
   const sender = msg.out ? undefined : await msg.getSender().catch(() => undefined);
   const info = mediaInfo(msg);
   // Attachments are downloaded before the event goes out, so the thread already has them when it learns about the message.
-  const hasMedia = info ? await storeMedia(db, connectionId, msg) : false;
+  // Channels post far more than people do, so only their pictures are kept.
+  const hasMedia = info ? await storeMedia(db, connectionId, msg, isChannel) : false;
   await reportEvent({
     connectionId,
     eventType: "Message",
     messageId: String(msg.id),
     chatId: String(msg.chatId),
     chatName: nameOf(chat),
-    isGroup: !(chat instanceof Api.User),
+    isGroup: !isChannel && !(chat instanceof Api.User),
+    isChannel,
     fromMe: msg.out === true,
     senderName: msg.out ? "Me" : nameOf(sender),
     text,
@@ -157,9 +160,9 @@ async function reportMessage(db: Db, connectionId: string, msg: Api.Message, his
  *  also warms GramJS's entity cache, which sending later relies on. */
 async function backfill(db: Db, connectionId: string, client: TelegramClient): Promise<void> {
   try {
-    const dialogs = await client.getDialogs({ limit: 25 });
+    const dialogs = await client.getDialogs({ limit: 100 });
     for (const dialog of dialogs) {
-      if (!dialog.entity || isBroadcast(dialog.entity)) continue;
+      if (!dialog.entity) continue;
       // One unreadable chat (e.g. a private channel you were removed from → CHANNEL_PRIVATE) must not stop the rest.
       try {
         const messages = await client.getMessages(dialog.entity, { limit: 15 });

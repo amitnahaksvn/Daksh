@@ -41,14 +41,15 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
   const [menu, setMenu] = useState<"closed" | "actions" | "react" | "delete">("closed");
   const close = () => setMenu("closed");
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const readOnly = Boolean(chat.isChannel);
   const gestures = useReplyGestures(onReply);
   const item = "block w-full rounded-lg px-3 py-1.5 text-left text-xs hover:bg-surface-2";
   if (m.deleted) return <div className={`max-w-[85%] rounded-xl border border-dashed border-line px-3 py-2 text-sm italic text-muted ${m.fromMe ? "self-end" : "self-start"}`}>🚫 {m.fromMe ? "You deleted this message" : "This message was deleted"}</div>;
   const showText = !(m.hasMedia && LABELS.has(m.text));
-  const canEdit = m.fromMe && !m.mediaKind;
+  const canEdit = !readOnly && m.fromMe && !m.mediaKind;
   return (
-    <div {...gestures} data-message-id={m.messageId} className={`group relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.fromMe ? "self-end bg-accent text-accent-contrast" : "self-start bg-surface-2"}`}>
-      <ReplyButton fromMe={m.fromMe} onReply={onReply} />
+    <div {...(readOnly ? {} : gestures)} data-message-id={m.messageId} className={`group relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.fromMe ? "self-end bg-accent text-accent-contrast" : "self-start bg-surface-2"}`}>
+      {!readOnly && <ReplyButton fromMe={m.fromMe} onReply={onReply} />}
       {!m.fromMe && m.senderName && chat.isGroup && <p className="text-[11px] font-semibold text-muted">{m.senderName}</p>}
       {m.replyToText && <button type="button" onClick={onShowQuoted} className={`mb-1 block w-full truncate rounded-lg border-l-2 px-2 py-1 text-left text-xs opacity-80 ${m.fromMe ? "border-accent-contrast/50 bg-black/10" : "border-line bg-surface"}`}>{m.replyToText}</button>}
       {m.hasMedia && <Attachment connectionId={connectionId} m={m} onLoaded={onMediaLoaded} />}
@@ -66,8 +67,8 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
       {menu !== "closed" && anchor && (
         <Popup anchor={anchor} onClose={close}>
             {menu === "actions" && <>
-              <button role="menuitem" className={item} onClick={() => setMenu("react")}>React</button>
-              <button role="menuitem" className={item} onClick={() => { onReply(); close(); }}>Reply</button>
+              {!readOnly && <button role="menuitem" className={item} onClick={() => setMenu("react")}>React</button>}
+              {!readOnly && <button role="menuitem" className={item} onClick={() => { onReply(); close(); }}>Reply</button>}
               <button role="menuitem" className={item} onClick={() => { void navigator.clipboard?.writeText(m.text); close(); }}>Copy</button>
               <button role="menuitem" className={item} onClick={() => { onForward(); close(); }}>Forward</button>
               {m.text && !m.mediaKind && <button role="menuitem" className={item} onClick={() => { onTranslate(); close(); }}>Translate</button>}
@@ -78,7 +79,7 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
             {menu === "react" && <div className="flex flex-wrap gap-1 p-1">{REACTIONS.map((e) => <button key={e} type="button" onClick={() => { onReact(e); close(); }} className="text-lg transition-transform hover:scale-125">{e}</button>)}</div>}
             {menu === "delete" && <>
               <p className="px-3 py-1 text-[11px] text-muted">Delete this message?</p>
-              <button role="menuitem" className={`${item} text-danger`} onClick={() => { onDelete(true); close(); }}>Delete for everyone</button>
+              {!readOnly && <button role="menuitem" className={`${item} text-danger`} onClick={() => { onDelete(true); close(); }}>Delete for everyone</button>}
               <button role="menuitem" className={`${item} text-danger`} onClick={() => { onDelete(false); close(); }}>Delete for me</button>
               <button role="menuitem" className={item} onClick={close}>Cancel</button>
             </>}
@@ -92,7 +93,7 @@ function ForwardDialog({ connectionId, onPick, onClose }: { connectionId: string
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const [q, setQ] = useState("");
   useEffect(() => { void api.telegramChats(connectionId).then(setChats, () => setChats([])); }, [connectionId]);
-  const shown = (chats ?? []).filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = (chats ?? []).filter((c) => !c.isChannel && c.name.toLowerCase().includes(q.trim().toLowerCase()));
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Forward to" className="fixed inset-0 z-[1000] flex items-end justify-center bg-black/50 sm:items-center sm:p-6" onClick={onClose}>
       <div className="max-h-[80vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-canvas p-4 text-text shadow-2xl sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
@@ -230,7 +231,7 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
     try { const r = await api.chatAssist("telegram", connectionId, chat.chatId, "translate", { messageId: m.messageId, language: typeof navigator !== "undefined" ? navigator.language : "English" }); if (r.text) setTranslations((t) => ({ ...t, [m.messageId]: r.text! })); }
     catch (e) { fail(e, "Could not translate the message."); }
   }
-  const pickFile = (f: File | undefined | null) => { if (f) { setFile(f); setEditing(null); } };
+  const pickFile = (f: File | undefined | null) => { if (f && !chat.isChannel) { setFile(f); setEditing(null); } };
 
   const query = search?.trim().toLowerCase() ?? "";
   const visible = messages && query ? messages.filter((m) => m.text.toLowerCase().includes(query)) : messages;
@@ -283,13 +284,13 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
           <button onClick={() => { setReplyingTo(null); setEditing(null); setFile(null); if (editing) setText(""); }} aria-label="Cancel" className="shrink-0 text-muted hover:text-text">✕</button>
         </div>
       )}
-      <div className="flex items-center gap-1.5 border-t border-line p-2.5">
+      {chat.isChannel ? <p className="border-t border-line p-3 text-center text-xs text-muted">This is a channel. You can read its posts here but not reply.</p> : <div className="flex items-center gap-1.5 border-t border-line p-2.5">
         <input ref={fileInput} type="file" className="sr-only" aria-label="Attach a file" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setEditing(null); } e.target.value = ""; }} />
         <button type="button" onClick={() => fileInput.current?.click()} disabled={busy || editing !== null} aria-label="Attach a photo, video, voice note or file" title="Attach" className="shrink-0 rounded-full p-2 text-lg leading-none opacity-70 hover:bg-surface-2 hover:opacity-100 disabled:opacity-40">📎</button>
         <EmojiButton plain disabled={busy} onPick={(e) => onType(text + e)} />
         <input ref={inputRef} value={text} onChange={(e) => onType(e.target.value)} onBlur={stopTyping} onPaste={(e) => { const f = e.clipboardData.files?.[0]; if (f) { e.preventDefault(); pickFile(f); } }} onKeyDown={(e) => { if (e.key === "Enter") void send(); }} placeholder={file ? "Add a caption…" : editing ? "Edit your message…" : "Write a message…"} aria-label="Message" className={`${inputClass} min-w-0 flex-1 !rounded-full`} />
         <button onClick={() => void send()} disabled={busy || (!file && !text.trim())} className={`${buttonClass} shrink-0 !px-4 !py-2`}>{busy ? "…" : editing ? "Save" : "Send"}</button>
-      </div>
+      </div>}
       {notice && <p role="status" className="px-3 pb-2 text-xs text-accent">{notice}</p>}
       {error && <p role="alert" className="px-3 pb-3 text-sm text-danger">{error}</p>}
       {forwarding && <ForwardDialog connectionId={connectionId} onClose={() => setForwarding(null)} onPick={(target) => { const m = forwarding; setForwarding(null); void run(() => api.forwardTelegramMessage(connectionId, chat.chatId, m.messageId, target.chatId), "Could not forward the message.", `Forwarded to ${target.name}`); }} />}

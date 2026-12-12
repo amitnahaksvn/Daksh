@@ -22,6 +22,7 @@ function ChatRow({ c, id, active, onOpen, onChanged }: { c: TelegramChat; id: st
             <span className="flex items-center gap-1.5">
               <span className="truncate text-sm font-semibold">{c.name}</span>
               {c.isGroup && <span className="ai-mono rounded-full bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-muted">GROUP</span>}
+              {c.isChannel && <span className="ai-mono rounded-full bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-muted">CHANNEL</span>}
               {c.pinned && <span aria-label="Pinned" title="Pinned" className="text-[10px]">📌</span>}
               {muted && <span aria-label="Muted" title="Muted" className="text-[10px]">🔕</span>}
             </span>

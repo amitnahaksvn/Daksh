@@ -62,7 +62,7 @@ public sealed class TelegramSelfMessenger(IMongoDatabase db, TelegramIntegration
     public async Task<IReadOnlyList<ChatTarget>> FindAsync(string query, CancellationToken ct)
     {
         var rows = await db.GetCollection<TelegramMessage>("telegramMessages")
-            .Find(m => m.ConnectionId == connection.Id && !m.IsGroup && m.ChatName != null).SortByDescending(m => m.Timestamp).Limit(3000).ToListAsync(ct);
+            .Find(m => m.ConnectionId == connection.Id && !m.IsGroup && m.IsChannel != true && m.ChatName != null).SortByDescending(m => m.Timestamp).Limit(3000).ToListAsync(ct);
         return rows.GroupBy(m => m.ChatId).Select(g => new ChatTarget(g.Key, g.First().ChatName!))
             .Where(t => t.ChatId != connection.SelfChatId && t.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
     }
