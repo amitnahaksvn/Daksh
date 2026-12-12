@@ -238,6 +238,28 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('tapping a quote jumps to the original message', (tester) async {
+      final many = [for (var i = 0; i < 40; i++) _msg('n$i', 'Message number $i')];
+      final s = FakeServer({
+        'GET $_wa/chats/raj%40s.whatsapp.net/messages': (_) => [
+              _msg('first', 'The original'),
+              ...many,
+              _msg('last', 'My answer', fromMe: true, extra: {'quotedText': 'The original', 'quotedMessageId': 'first'}),
+            ],
+        'GET $_wa/chats/raj%40s.whatsapp.net/presence': (_) => {'state': 'unknown'},
+        'POST $_wa/chats/raj%40s.whatsapp.net/read': (_) => null,
+      });
+      await tester.pumpWidget(ProviderScope(overrides: [apiProvider.overrideWithValue(s.api)], child: MaterialApp(home: ChatWindow(app: 'whatsapp', connectionId: 'c1', chat: _raj))));
+      await tester.pumpAndSettle();
+      expect(find.text('The original'), findsOneWidget); // only the quote: the original is far above
+      await tester.tap(find.text('The original'));
+      await tester.pumpAndSettle();
+      expect(find.text('My answer'), findsNothing);
+      expect(find.text('The original'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await _close(tester);
+    });
+
     testWidgets('tapping a document downloads it with the sign-in and hands it to the phone to open', (tester) async {
       final s = _server();
       final opened = <String>[];

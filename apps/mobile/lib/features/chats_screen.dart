@@ -62,8 +62,20 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
   final _search = TextEditingController();
   List<ChatHit>? _hits;
 
+  Timer? _refresh;
+
+  @override
+  void initState() {
+    super.initState();
+    // New messages and ticks appear without pulling to refresh, as on the web.
+    _refresh = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) ref.invalidate(_chatListProvider(_key));
+    });
+  }
+
   @override
   void dispose() {
+    _refresh?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -141,8 +153,11 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
   }
 
   @override
-  Widget build(BuildContext context) => AsyncBody(
-        value: ref.watch(_chatListProvider(_key)),
+  Widget build(BuildContext context) {
+    final latest = ref.watch(_chatListProvider(_key));
+    return AsyncBody(
+        // A refresh that fails keeps the list already on screen.
+        value: latest.hasValue ? AsyncData(latest.requireValue) : latest,
         onRetry: () => ref.invalidate(_chatListProvider(_key)),
         builder: (list) {
           if (list.connectionId == null) {
@@ -252,4 +267,5 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
           );
         },
       );
+  }
 }

@@ -30,6 +30,11 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
   bool _away = false;
+  int _unseen = 0;
+
+  /// The quoted message being jumped to: marked so it can be scrolled into view.
+  String? _found;
+  final _foundKey = GlobalKey();
   List<ChatMessage>? _messages;
   String? _error;
   String _presence = '';
@@ -51,7 +56,12 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
     _load();
     _scroll.addListener(() {
       final away = _scroll.offset > 240;
-      if (away != _away) setState(() => _away = away);
+      if (away != _away) {
+        setState(() {
+          _away = away;
+          if (!away) _unseen = 0;
+        });
+      }
     });
     _api.chatMarkRead(widget.app, _cid, _chatId).catchError((Object _) {});
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
@@ -81,11 +91,43 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
         _editing = null;
       });
 
+  /// Scrolls to the message a reply quotes. The list only builds what is near the screen, so it moves up until that one exists.
+  Future<void> _showQuoted(String id) async {
+    if (!(_messages?.any((m) => m.id == id) ?? false)) return _say('That message is not loaded here.');
+    setState(() => _found = id);
+    for (var i = 0; i < 200; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scroll.hasClients) return;
+      final target = _foundKey.currentContext;
+      if (target != null && target.mounted) {
+        await Scrollable.ensureVisible(target, alignment: 0.5, duration: const Duration(milliseconds: 200));
+        break;
+      }
+      final at = _scroll.position;
+      if (at.pixels >= at.maxScrollExtent) break;
+      _scroll.jumpTo((at.pixels + at.viewportDimension * 0.8).clamp(0, at.maxScrollExtent));
+      setState(() {});
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (mounted && _found == id) setState(() => _found = null);
+  }
+
   Future<void> _load() async {
     try {
       final m = await _api.chatMessages(widget.app, _cid, _chatId);
       final p = await _api.chatPresence(widget.app, _cid, _chatId).catchError((Object _) => '');
       if (mounted) {
+        // Reading older messages: count what arrived and keep the same ones on screen.
+        final seen = {for (final old in _messages ?? const <ChatMessage>[]) old.id};
+        final fresh = _messages == null ? 0 : m.where((x) => !seen.contains(x.id)).length;
+        final arrived = fresh > 0 && m.isNotEmpty && !seen.contains(m.last.id);
+        final extent = arrived && _away && _scroll.hasClients ? _scroll.position.maxScrollExtent : null;
+        if (extent != null) {
+          _unseen += m.where((x) => !x.fromMe && !seen.contains(x.id)).length;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_scroll.hasClients) _scroll.jumpTo(_scroll.offset + _scroll.position.maxScrollExtent - extent);
+          });
+        }
         setState(() {
           _messages = m;
           _presence = p;
@@ -382,10 +424,17 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
                         itemCount: messages.length,
                         itemBuilder: (_, i) {
                           final m = messages[messages.length - 1 - i];
-                          return SwipeToReply(key: ValueKey(m.id), onReply: _channel || m.deleted || m.id.isEmpty ? null : () => _reply(m), child: _bubble(m, scheme));
+                          final row = SwipeToReply(key: ValueKey(m.id), onReply: _channel || m.deleted || m.id.isEmpty ? null : () => _reply(m), child: _bubble(m, scheme));
+                          if (m.id != _found) return row;
+                          return ColoredBox(key: _foundKey, color: scheme.primary.withValues(alpha: 0.12), child: row);
                         },
                       ),
-                      if (_away) Positioned(right: 12, bottom: 8, child: FloatingActionButton.small(tooltip: 'Jump to latest', onPressed: _toBottom, child: const Icon(Icons.keyboard_double_arrow_down))),
+                      if (_away)
+                        Positioned(
+                          right: 12,
+                          bottom: 8,
+                          child: Badge(isLabelVisible: _unseen > 0, label: Text('$_unseen'), child: FloatingActionButton.small(tooltip: 'Jump to latest', onPressed: _toBottom, child: const Icon(Icons.keyboard_double_arrow_down))),
+                        ),
                     ]),
         ),
         if (_replyTo != null || _editing != null)
@@ -449,11 +498,14 @@ class _ChatWindowState extends ConsumerState<ChatWindow> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (!m.fromMe && widget.chat.isGroup && m.sender != null) Text(m.sender!, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: scheme.primary)),
             if (m.quotedText != null && m.quotedText!.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.only(bottom: 4),
-                padding: const EdgeInsets.only(left: 8),
-                decoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.primary, width: 3))),
-                child: Text(m.quotedText!, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+              InkWell(
+                onTap: m.quotedId == null ? null : () => _showQuoted(m.quotedId!),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.only(left: 8),
+                  decoration: BoxDecoration(border: Border(left: BorderSide(color: scheme.primary, width: 3))),
+                  child: Text(m.quotedText!, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+                ),
               ),
             if (m.hasMedia) _MediaView(app: widget.app, connectionId: _cid, chatId: _chatId, message: m),
             if (m.location != null && !m.deleted) LocationCard(location: m.location!, onTap: () => ref.read(linkOpenerProvider)(mapsUrl(m.location!))),
