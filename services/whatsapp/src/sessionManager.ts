@@ -352,6 +352,8 @@ async function onReaction(db: Db, connectionId: string, m: WAMessage): Promise<v
   await reportEvent(connectionId, "WhatsAppMessageUpdated", { messageId: targetId, chatId: m.key.remoteJid });
 }
 
+const VIEW_ONCE_TEXT = "👁 View once message · open it on your phone";
+
 /** Persists every live (non-history-sync) message and reports it so the .NET API can notify the owning
  *  user or sync an open chat view. Baileys replays old history through this same event with type
  *  "append"/"notify" during an initial sync — only "notify" is an actual live arrival, so history replay
@@ -378,7 +380,9 @@ async function onMessagesUpsert(
       await onReaction(db, connectionId, m);
       continue;
     }
-    const text = extractMessageText(m.message);
+    // WhatsApp never sends a view-once photo or video to a linked device, only a marker that one arrived. Without this
+    // the message would vanish; like WhatsApp Web, say it is there and can be opened on the phone.
+    const text = extractMessageText(m.message) || ((m.key as { isViewOnce?: boolean }).isViewOnce ? VIEW_ONCE_TEXT : "");
     const stored = await persistMessage(db, connectionId, m, text);
     if (!stored) continue;
     // Awaited before reporting so the API can tell a business contact apart on the very first message.

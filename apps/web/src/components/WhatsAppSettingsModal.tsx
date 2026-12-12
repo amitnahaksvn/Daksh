@@ -1,4 +1,5 @@
 "use client";
+import { DesktopNotificationSwitch } from "@/components/DesktopNotificationSwitch";
 import { useEffect, useMemo, useState } from "react";
 import { StatusChip } from "@/components/integrations";
 import { WhatsAppAutomationTab } from "@/components/WhatsAppAutomationTab";
@@ -191,19 +192,6 @@ export function WhatsAppSettingsModal({ connectionId, onClose, inline = false, p
     await api.purgeWhatsAppMessages(connectionId);
   }
 
-  /** Turning desktop notifications on needs the browser's permission; if it's refused the switch stays off. */
-  async function setDesktop(on: boolean) {
-    if (on && typeof Notification !== "undefined" && Notification.permission !== "granted") {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        setError("Your browser blocked notifications, so desktop notifications can't be turned on.");
-        setSaveState("error");
-        return;
-      }
-    }
-    update("notifications", { desktop: on });
-  }
-
   function requestClose() {
     if (dirty && !confirm("Discard unsaved changes?")) return;
     onClose?.();
@@ -278,13 +266,6 @@ export function WhatsAppSettingsModal({ connectionId, onClose, inline = false, p
                     </Row>
                     <Row label="Incoming message notifications" hint={`Bell and toast when a new ${brand} message arrives.`} search={search}>
                       <Toggle checked={draft.general.incomingNotificationsEnabled} onChange={(v) => update("general", { incomingNotificationsEnabled: v })} />
-                    </Row>
-                    <Row
-                      label="Outgoing message notifications"
-                      hint="Bell and toast when a message goes out — including replies Daksha sends for you or you send from your phone."
-                      search={search}
-                    >
-                      <Toggle checked={draft.general.outgoingNotificationsEnabled} onChange={(v) => update("general", { outgoingNotificationsEnabled: v })} />
                     </Row>
                     <Row label="Operate continuously" hint="Off to apply the schedule below (days, hours, timezone); while on, auto-reply runs around the clock. Outside them it stays silent, or sends your out-of-hours message (Auto Reply tab)." search={search}>
                       <Toggle checked={draft.general.operateContinuously} onChange={(v) => update("general", { operateContinuously: v })} />
@@ -698,8 +679,8 @@ export function WhatsAppSettingsModal({ connectionId, onClose, inline = false, p
                       <Row label="Daksha dashboard" hint="The bell and pop-up toasts — controlled by &ldquo;Incoming message notifications&rdquo; on the General tab." search={search}>
                         <Toggle checked={draft.general.incomingNotificationsEnabled} onChange={(v) => update("general", { incomingNotificationsEnabled: v })} />
                       </Row>
-                      <Row label="Desktop notifications" hint="Browser notifications while Daksha is open in a tab. Your browser will ask for permission." search={search}>
-                        <Toggle checked={draft.notifications.desktop} onChange={(v) => void setDesktop(v)} />
+                      <Row label="Desktop notifications" hint="For every account, on this browser, while Daksha is open but not in front. Saved as soon as you change it." search={search}>
+                        <DesktopNotificationSwitch />
                       </Row>
                       <Row label="Email" hint="Also email each notification to your account's address." search={search}>
                         <Toggle checked={draft.notifications.email} onChange={(v) => update("notifications", { email: v })} />

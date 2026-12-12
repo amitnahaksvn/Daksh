@@ -4,6 +4,7 @@
  * state as external stores rather than React Context.
  */
 import { api, type ActivityItem } from "@/lib/api";
+import { showDesktop } from "@/lib/desktopNotifications";
 import { getIntegrationsHub } from "@/lib/signalr";
 
 export type AppNotification = {
@@ -49,13 +50,8 @@ function playChime() {
   }
 }
 
-function showDesktop(title: string, body: string) {
-  try {
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, { body, tag: title });
-  } catch {
-    /* some browsers only allow notifications from a service worker */
-  }
-}
+/** Opens the chat sidebar on that service (ChatDock listens for this). */
+const openChats = (channel: "whatsapp" | "telegram") => () => window.dispatchEvent(new CustomEvent("daksh:open-chat", { detail: { channel } }));
 
 function addNotification(n: AppNotification) {
   notifications = [n, ...notifications].slice(0, MAX_NOTIFICATIONS);
@@ -70,7 +66,7 @@ export function startNotifications(): void {
   const hub = getIntegrationsHub();
   hub.on(
     "WhatsAppMessageReceived",
-    (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notify?: boolean; tags?: string[]; priority?: boolean; sound?: boolean; desktop?: boolean }) => {
+    (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notify?: boolean; tags?: string[]; priority?: boolean; sound?: boolean }) => {
       // The event also keeps open chat views in sync; the server says whether it's a notification too.
       if (payload.notify === false) return;
       const who = payload.chatName ?? "a contact";
@@ -88,10 +84,10 @@ export function startNotifications(): void {
         read: false,
       });
       if (payload.sound) playChime();
-      if (payload.desktop) showDesktop(title, payload.preview ?? "New message");
+      showDesktop(title, payload.preview ?? "New message", `${payload.connectionId}:${payload.timestamp}`, openChats("whatsapp"));
     },
   );
-  hub.on("TelegramMessageReceived", (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notify?: boolean; tags?: string[]; priority?: boolean; sound?: boolean; desktop?: boolean }) => {
+  hub.on("TelegramMessageReceived", (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notify?: boolean; tags?: string[]; priority?: boolean; sound?: boolean }) => {
     if (payload.notify === false) return;
     const who = payload.chatName ?? "a contact";
     addNotification({
@@ -107,7 +103,7 @@ export function startNotifications(): void {
       read: false,
     });
     if (payload.sound) playChime();
-    if (payload.desktop) showDesktop(payload.isGroup ? `Telegram group — ${who}` : `Telegram — ${who}`, payload.preview ?? "New message");
+    showDesktop(payload.isGroup ? `Telegram group — ${who}` : `Telegram — ${who}`, payload.preview ?? "New message", `${payload.connectionId}:${payload.timestamp}`, openChats("telegram"));
   });
   hub.on("WhatsAppReminderDue", (payload: { connectionId: string; chatName?: string; text: string; dueAt?: string }) => {
     addNotification({
@@ -121,23 +117,7 @@ export function startNotifications(): void {
       read: false,
     });
     playChime();
-    showDesktop("Reminder", payload.text);
-  });
-  // WhatsAppMessageSent fires for every outgoing message (it also keeps open chat views in sync); only the
-  // ones the server flags via the "Outgoing message notifications" setting become bell notifications.
-  hub.on("WhatsAppMessageSent", (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notifyOutgoing?: boolean }) => {
-    if (!payload.notifyOutgoing) return;
-    const who = payload.chatName ?? (payload.isGroup ? "a group" : "a contact");
-    addNotification({
-      id: `out:${payload.connectionId}:${payload.timestamp ?? Date.now()}`,
-      connectionId: payload.connectionId,
-      integrationKey: "whatsapp",
-      isGroup: payload.isGroup ?? false,
-      title: `You sent a message to ${who}`,
-      body: payload.preview ?? "",
-      createdAt: payload.timestamp ?? new Date().toISOString(),
-      read: false,
-    });
+    showDesktop("Reminder", payload.text, `reminder:${payload.connectionId}:${payload.dueAt}`);
   });
   if (hub.state === "Disconnected") hub.start().catch(() => void 0);
 

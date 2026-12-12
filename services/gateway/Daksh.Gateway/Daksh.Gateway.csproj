@@ -2,6 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\platform\Daksh.Platform\Daksh.Platform.csproj" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
+    <!-- Pinned: 10.0.2 (pulled in by the token libraries) has a high severity advisory, GHSA-jhxf-6qff-p2jg. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.0" />

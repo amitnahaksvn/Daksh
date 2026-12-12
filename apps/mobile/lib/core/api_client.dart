@@ -181,6 +181,12 @@ class GmailSummary {
   final String? syncError;
 }
 
+/// One linked Telegram or WhatsApp account.
+class ChatAccount {
+  ChatAccount(this.connectionId, this.name);
+  final String connectionId, name;
+}
+
 /// A chat in Telegram or WhatsApp.
 class ChatSummary {
   ChatSummary(this.chatId, this.name, this.isGroup, this.preview, this.unread, {this.pinned = false, this.archived = false, this.mutedUntil});
@@ -378,12 +384,20 @@ class DakshApi {
   }
 
   // ── Chats (Telegram and WhatsApp) ────────────────────────────────────────────────────────────────────────────────────
-  /// The user's connection id for an app (`telegram` or `whatsapp`), or null when it is not connected.
-  Future<String?> connectionFor(String appKey) async {
-    final j = await _send('GET', '/api/integrations/$appKey') as Map<String, dynamic>;
-    final c = j['connection'] as Map<String, dynamic>?;
-    return c != null && c['status'] == 'Connected' ? c['connectionId'] as String : null;
+  /// The connected accounts of an app (`telegram` or `whatsapp`); empty when none is linked.
+  Future<List<ChatAccount>> chatAccounts(String appKey) async {
+    final list = (await _send('GET', '/api/integrations/$appKey/connections')) as List;
+    return [
+      for (final c in list.cast<Map<String, dynamic>>())
+        if (c['status'] == 'Connected') ChatAccount(c['connectionId'] as String, _accountName(appKey, c['accountIdentifier'] as String?)),
+    ];
   }
+
+  static String _accountName(String appKey, String? identifier) => identifier == null || identifier.isEmpty
+      ? 'Account'
+      : appKey == 'whatsapp'
+          ? identifier.split(RegExp('[:@]')).first
+          : identifier;
 
   Future<List<ChatSummary>> chats(String appKey, String connectionId) async {
     final list = (await _send('GET', '/api/integrations/$appKey/$connectionId/chats')) as List;

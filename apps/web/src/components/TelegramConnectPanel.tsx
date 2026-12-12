@@ -2,12 +2,12 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { ChatAccounts } from "@/components/ChatAccounts";
 import { BrandTile, StatusChip } from "@/components/integrations";
-import { buttonClass, ErrorState, inputClass, Loading, Notice } from "@/components/ui";
+import { buttonClass, inputClass, Loading, Notice } from "@/components/ui";
 import { WhatsAppSettingsModal } from "@/components/WhatsAppSettingsModal";
 import { api, ApiError, type AppDetail, type ConnectionStatusValue, type TelegramLoginState } from "@/lib/api";
 import { setChatShown, useHiddenChatConnections } from "@/lib/chatVisibility";
-import { useApi } from "@/lib/useApi";
 
 const PAIRING_STEPS = [
   "Open Telegram on your phone.",
@@ -23,7 +23,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
   const [account, setAccount] = useState<string | null>(initial?.accountIdentifier ?? null);
   const [login, setLogin] = useState<TelegramLoginState | null>(null);
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initial?.status === "Error" ? initial.lastError : null);
   const [busy, setBusy] = useState(false);
   const hiddenChats = useHiddenChatConnections();
 
@@ -47,7 +47,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
       } else if ((next.status === "Disconnected" || next.status === "NotConnected") && !restarted) {
         // The Telegram service lost this sign-in (restart, or the page was reopened later): start a fresh one.
         restarted = true;
-        await api.connectTelegram().catch(() => undefined);
+        await api.connectTelegram({ connectionId }).catch(() => undefined);
       }
     };
     void tick();
@@ -59,7 +59,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
     setError(null);
     setBusy(true);
     try {
-      const result = await api.connectTelegram();
+      const result = await api.connectTelegram({ connectionId: status === "Disconnected" ? null : connectionId });
       setConnectionId(result.connectionId);
       setLogin(null);
       setStatus("Connecting");
@@ -188,14 +188,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
   );
 }
 
-/** Self-contained: fetches its own Telegram connection detail, so it can sit in a modal or on a page. */
+/** Self-contained: fetches its own Telegram accounts, so it can sit in a modal or on a page. */
 export function TelegramConnectPanel() {
-  const { state, reload } = useApi(() => api.appDetail("telegram"));
-  return (
-    <>
-      {state.status === "loading" && <Loading />}
-      {state.status === "error" && <ErrorState error={state.error} onRetry={reload} />}
-      {state.status === "ready" && <ConnectPanel detail={state.data} onChanged={reload} />}
-    </>
-  );
+  return <ChatAccounts app="telegram" panel={ConnectPanel} />;
 }

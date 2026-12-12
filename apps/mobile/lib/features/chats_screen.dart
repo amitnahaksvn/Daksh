@@ -16,17 +16,21 @@ export 'chat_window.dart' show ChatWindow;
 /// Which chat app a list or window belongs to.
 const _apps = [('telegram', 'Telegram'), ('whatsapp', 'WhatsApp')];
 
-/// One chat app's connection id (null when it is not connected) and its chats.
+/// One chat app's linked accounts, the one being shown (null when none is connected) and its chats.
 class _ChatList {
-  _ChatList(this.connectionId, this.chats);
+  _ChatList(this.accounts, this.connectionId, this.chats);
+  final List<ChatAccount> accounts;
   final String? connectionId;
   final List<ChatSummary> chats;
 }
 
-final _chatListProvider = FutureProvider.autoDispose.family<_ChatList, String>((ref, app) async {
+/// Keyed by app and the account the person picked (null for the first one).
+final _chatListProvider = FutureProvider.autoDispose.family<_ChatList, (String, String?)>((ref, key) async {
+  final (app, wanted) = key;
   final api = ref.watch(apiProvider);
-  final id = await api.connectionFor(app);
-  return _ChatList(id, id == null ? const [] : await api.chats(app, id));
+  final accounts = await api.chatAccounts(app);
+  final id = accounts.any((a) => a.connectionId == wanted) ? wanted : accounts.firstOrNull?.connectionId;
+  return _ChatList(accounts, id, id == null ? const [] : await api.chats(app, id));
 });
 
 /// The Chats tab: Telegram and WhatsApp, one list each.
@@ -52,6 +56,8 @@ class _ChatListView extends ConsumerStatefulWidget {
 
 class _ChatListViewState extends ConsumerState<_ChatListView> {
   bool _showArchived = false;
+  String? _account;
+  (String, String?) get _key => (widget.app, _account);
   final _search = TextEditingController();
   List<ChatHit>? _hits;
 
@@ -77,12 +83,12 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
 
   void _open(_ChatList list, ChatSummary c) => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => ChatWindow(app: widget.app, connectionId: list.connectionId!, chat: c, others: list.chats)))
-      .then((_) => ref.invalidate(_chatListProvider(widget.app)));
+      .then((_) => ref.invalidate(_chatListProvider(_key)));
 
   Future<void> _prefs(_ChatList list, ChatSummary c, {bool? pinned, bool? archived, int? mute}) async {
     try {
       await ref.read(apiProvider).chatPrefs(widget.app, list.connectionId!, c.chatId, pinned: pinned, archived: archived, muteHours: mute);
-      ref.invalidate(_chatListProvider(widget.app));
+      ref.invalidate(_chatListProvider(_key));
     } catch (e) {
       _say(errorText(e));
     }
@@ -127,7 +133,7 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
     try {
       await ref.read(apiProvider).whatsappSendNew(list.connectionId!, to.text.replaceAll(RegExp(r'[^0-9]'), ''), text.text.trim());
       _say('Sent.');
-      ref.invalidate(_chatListProvider(widget.app));
+      ref.invalidate(_chatListProvider(_key));
     } catch (e) {
       _say(errorText(e));
     }
@@ -135,8 +141,8 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
 
   @override
   Widget build(BuildContext context) => AsyncBody(
-        value: ref.watch(_chatListProvider(widget.app)),
-        onRetry: () => ref.invalidate(_chatListProvider(widget.app)),
+        value: ref.watch(_chatListProvider(_key)),
+        onRetry: () => ref.invalidate(_chatListProvider(_key)),
         builder: (list) {
           if (list.connectionId == null) {
             return Center(
@@ -155,6 +161,27 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
           return Scaffold(
             floatingActionButton: widget.app == 'whatsapp' ? FloatingActionButton(tooltip: 'New chat', onPressed: () => _newChat(list), child: const Icon(Icons.chat)) : null,
             body: Column(children: [
+              if (list.accounts.length > 1)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Row(children: [
+                    for (final a in list.accounts)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(a.name),
+                          selected: a.connectionId == list.connectionId,
+                          onSelected: (_) => setState(() {
+                            _account = a.connectionId;
+                            _hits = null;
+                            _search.clear();
+                            _showArchived = false;
+                          }),
+                        ),
+                      ),
+                  ]),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                 child: Row(children: [
@@ -195,7 +222,7 @@ class _ChatListViewState extends ConsumerState<_ChatListView> {
                     : visible.isEmpty
                         ? Center(child: Text(_showArchived ? 'No archived chats.' : 'No chats yet.'))
                         : RefreshIndicator(
-                            onRefresh: () async => ref.invalidate(_chatListProvider(widget.app)),
+                            onRefresh: () async => ref.invalidate(_chatListProvider(_key)),
                             child: ListView.separated(
                               itemCount: visible.length,
                               separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),

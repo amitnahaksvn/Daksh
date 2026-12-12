@@ -209,20 +209,21 @@ public static class TelegramIntegrationModule
 
     // ---- Endpoints -----------------------------------------------------------------------------------
 
-    private static async Task<IResult> ConnectAsync(IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
+    private static async Task<IResult> ConnectAsync(bool? add, string? connectionId, IMongoDatabase db, TelegramIntegrationProvider provider, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         var catalog = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == IntegrationKey).FirstOrDefaultAsync(ct);
         if (catalog is null || !catalog.IsEnabled) return Results.Problem(statusCode: 404, title: "Telegram is not available yet.");
 
         var connections = db.GetCollection<IntegrationConnection>("integrationConnections");
-        var connection = await connections.Find(c => c.UserId == who.UserId && c.IntegrationKey == IntegrationKey && c.Status != ConnectionStatus.Disconnected).FirstOrDefaultAsync(ct);
+        var (connection, refusal) = await IntegrationsModule.PickForConnectAsync(db, who.UserId, IntegrationKey, add == true, connectionId, ct);
+        if (refusal is not null) return refusal;
         var now = DateTime.UtcNow;
         if (connection is null)
         {
             connection = new IntegrationConnection { UserId = who.UserId, IntegrationKey = IntegrationKey, Status = ConnectionStatus.Connecting, CreatedAt = now, UpdatedAt = now };
             await connections.InsertOneAsync(connection, cancellationToken: ct);
         }
-        else if (connection.Status == ConnectionStatus.Error)
+        else if (connection.Status is ConnectionStatus.Error or ConnectionStatus.Disconnected)
         {
             await connections.UpdateOneAsync(c => c.Id == connection.Id,
                 Builders<IntegrationConnection>.Update.Set(c => c.Status, ConnectionStatus.Connecting).Set(c => c.LastError, null).Set(c => c.UpdatedAt, now), cancellationToken: ct);
@@ -350,7 +351,7 @@ public static class TelegramIntegrationModule
 
     private static async Task<IResult> ReceiveEventAsync(
         TelegramInternalEvent evt, IMongoDatabase db, IConfiguration config, HttpContext http,
-        IHubContext<IntegrationsHub> hub, IServiceScopeFactory scopes, IEmailSender emailSender, ILoggerFactory loggers, CancellationToken ct)
+        IHubContext<IntegrationsHub> hub, TelegramIntegrationProvider telegram, IServiceScopeFactory scopes, IEmailSender emailSender, ILoggerFactory loggers, CancellationToken ct)
     {
         var expected = config["Integrations:Telegram:InternalServiceKey"];
         if (string.IsNullOrEmpty(expected) || http.Request.Headers["X-Internal-Key"] != expected) return Results.Unauthorized();
@@ -367,11 +368,16 @@ public static class TelegramIntegrationModule
                 update = update.Set(c => c.Status, status);
                 if (status == ConnectionStatus.Connected) update = update.Set(c => c.ConnectedAt, DateTime.UtcNow).Set(c => c.LastActiveAt, DateTime.UtcNow).Set(c => c.LastError, null);
                 if (status == ConnectionStatus.Disconnected) update = update.Set(c => c.DisconnectedAt, DateTime.UtcNow);
+                if (status == ConnectionStatus.Disconnected && connection.Status != ConnectionStatus.Disconnected && connection.ConnectedAt is not null)
+                    update = update.Set(c => c.SignedOutRemotely, true);
             }
             if (evt.AccountIdentifier is not null) update = update.Set(c => c.AccountIdentifier, evt.AccountIdentifier);
             if (!string.IsNullOrEmpty(evt.SelfChatId)) update = update.Set(c => c.SelfChatId, evt.SelfChatId);
             if (evt.Error is not null) update = update.Set(c => c.LastError, evt.Error);
             await connections.UpdateOneAsync(c => c.Id == connection.Id, update, cancellationToken: ct);
+            // The display name can repeat between accounts, so the Telegram user id is what identifies one.
+            if (evt.Status == nameof(ConnectionStatus.Connected) && !string.IsNullOrEmpty(evt.SelfChatId))
+                await IntegrationsModule.RejectDuplicateAsync(db, telegram, connection, o => o.SelfChatId == evt.SelfChatId, ct);
             return Results.Ok();
         }
 

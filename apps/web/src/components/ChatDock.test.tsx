@@ -22,12 +22,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const chat = { chatId: "1@s.whatsapp.net", chatName: "Aj", isGroup: false, lastMessagePreview: "hello", lastMessageAt: "2026-11-19T10:00:00", unreadCount: 1 };
-const detail = (status: string, lastError: string | null = null) => ({ catalog: {}, connection: { connectionId: "c1", status, lastError } }) as never;
+const detail = (status: string, lastError: string | null = null) => [{ connectionId: "c1", status, lastError, accountIdentifier: "919800000001:3@s.whatsapp.net" }] as never;
 const tick = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
 describe("Chats panel stays put", () => {
   it("keeps showing the last chats when a background refresh fails or the connection is briefly reconnecting", async () => {
-    const app = vi.spyOn(api, "appDetail").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("offline")));
+    const app = vi.spyOn(api, "appConnections").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("offline")));
     vi.spyOn(api, "whatsAppChats").mockResolvedValue([chat] as never);
     render(<ChatDock />);
     await tick(10);
@@ -44,7 +44,7 @@ describe("Chats panel stays put", () => {
   });
 
   it("stays visible with the problem and a reconnect link when the app has an error or is disconnected", async () => {
-    const app = vi.spyOn(api, "appDetail").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
+    const app = vi.spyOn(api, "appConnections").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
     vi.spyOn(api, "whatsAppChats").mockResolvedValue([chat] as never);
     render(<ChatDock />);
     await tick(10);
@@ -64,7 +64,7 @@ describe("Chats panel stays put", () => {
   });
 
   it("is not shown at all for an app that was never connected", async () => {
-    vi.spyOn(api, "appDetail").mockImplementation(() => Promise.resolve({ catalog: {}, connection: null } as never));
+    vi.spyOn(api, "appConnections").mockResolvedValue([]);
     render(<ChatDock />);
     await tick(10);
     expect(screen.queryByLabelText("Chats")).toBeNull();
@@ -72,7 +72,7 @@ describe("Chats panel stays put", () => {
 
   it("is always there but minimized, and opens by itself only for unread messages", async () => {
     const read = { ...chat, unreadCount: 0 };
-    vi.spyOn(api, "appDetail").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
+    vi.spyOn(api, "appConnections").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
     const chats = vi.spyOn(api, "whatsAppChats").mockResolvedValue([read] as never);
     render(<ChatDock />);
     await tick(10);
@@ -91,7 +91,7 @@ describe("Chats panel stays put", () => {
   });
 
   it("stays minimized when you minimize it, until something new arrives; muted chats never open it", async () => {
-    vi.spyOn(api, "appDetail").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
+    vi.spyOn(api, "appConnections").mockImplementation((key) => key === "whatsapp" ? Promise.resolve(detail("Connected")) : Promise.reject(new Error("x")));
     const chats = vi.spyOn(api, "whatsAppChats").mockResolvedValue([{ ...chat, unreadCount: 1 }] as never);
     render(<ChatDock />);
     await tick(10);
@@ -109,5 +109,20 @@ describe("Chats panel stays put", () => {
     chats.mockResolvedValue([{ ...chat, unreadCount: 3, mutedUntil: new Date(Date.now() + 3600000).toISOString() }] as never);
     await tick(8100);
     expect(screen.getByRole("button", { name: "Expand chats" })).toBeTruthy(); // muted: shown on the strip, but does not pull it open
+  });
+
+  it("shows a separate group for each account, with that account's chats", async () => {
+    const two = [
+      { connectionId: "c1", status: "Connected", lastError: null, accountIdentifier: "919800000001:3@s.whatsapp.net" },
+      { connectionId: "c2", status: "Connected", lastError: null, accountIdentifier: "919800000002@s.whatsapp.net" },
+    ];
+    vi.spyOn(api, "appConnections").mockImplementation((key) => Promise.resolve((key === "whatsapp" ? two : []) as never));
+    vi.spyOn(api, "whatsAppChats").mockImplementation((id) => Promise.resolve([{ ...chat, chatName: id === "c1" ? "Aj" : "Bee" }] as never));
+    render(<ChatDock />);
+    await tick(10);
+    expect(screen.getByText("WhatsApp · 919800000001")).toBeTruthy();
+    expect(screen.getByText("WhatsApp · 919800000002")).toBeTruthy();
+    expect(screen.getByText("Aj")).toBeTruthy();
+    expect(screen.getByText("Bee")).toBeTruthy(); // the same chat id in two accounts stays two rows
   });
 });

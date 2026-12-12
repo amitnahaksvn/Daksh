@@ -32,7 +32,7 @@ public sealed class IntegrationCatalogEntry
     public DateTime UpdatedAt { get; set; }
 }
 
-/// <summary>A user's connection to one integration. One active (non-Disconnected) row per (UserId, IntegrationKey) today.</summary>
+/// <summary>A user's connection to one integration. A person can hold several per app (WhatsApp, Telegram, Gmail, Slack), one per account.</summary>
 public sealed class IntegrationConnection
 {
     [BsonId, BsonRepresentation(BsonType.ObjectId)]
@@ -58,6 +58,8 @@ public sealed class IntegrationConnection
     public bool AutoReplyInGroups { get; set; }
     /// <summary>Set whenever the user fetches this connection's messages; messages after this are "unread".</summary>
     public DateTime? LastViewedAt { get; set; }
+    /// <summary>The account was lost without the user asking (signed out from the phone, session gone): keep listing it so it can be seen and fixed.</summary>
+    public bool SignedOutRemotely { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
@@ -242,6 +244,7 @@ public static class IntegrationsModule
 
         authed.MapGet("/", ListCatalogAsync);
         authed.MapGet("/{integrationKey}", GetIntegrationDetailAsync);
+        authed.MapGet("/{integrationKey}/connections", ListConnectionsAsync);
         authed.MapPost("/whatsapp/connect", ConnectWhatsAppAsync);
         authed.MapGet("/{connectionId}/qr", GetQrAsync);
         authed.MapGet("/{connectionId}/status", GetStatusAsync);
@@ -558,21 +561,82 @@ public static class IntegrationsModule
         var entry = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == integrationKey).FirstOrDefaultAsync(ct);
         if (entry is null) return Results.NotFound();
 
-        var connection = await db.GetCollection<IntegrationConnection>("integrationConnections")
+        var all = await db.GetCollection<IntegrationConnection>("integrationConnections")
             .Find(c => c.UserId == who.UserId && c.IntegrationKey == integrationKey)
-            .SortByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
+            .SortByDescending(c => c.CreatedAt).ToListAsync(ct);
+        // With several accounts, a working one speaks for the app even while another is still being added.
+        var connection = all.FirstOrDefault(c => c.Status == ConnectionStatus.Connected) ?? all.FirstOrDefault();
 
         return Results.Ok(new IntegrationDetailDto(ToCatalogDto(entry), connection is null ? null : ToStatusDto(connection)));
     }
 
-    private static async Task<IResult> ConnectWhatsAppAsync(IMongoDatabase db, IEnumerable<IIntegrationProvider> providers, ClaimsPrincipalAccessor who, CancellationToken ct)
+    private static async Task<IResult> ListConnectionsAsync(string integrationKey, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
+    {
+        var rows = await db.GetCollection<IntegrationConnection>("integrationConnections")
+            .Find(c => c.UserId == who.UserId && c.IntegrationKey == integrationKey && (c.Status != ConnectionStatus.Disconnected || c.SignedOutRemotely))
+            .SortBy(c => c.CreatedAt).ToListAsync(ct);
+        return Results.Ok(rows.Select(ToStatusDto));
+    }
+
+    /// <summary>The most accounts of one messaging app a person can link: each one is a live session held by the bridge service.</summary>
+    internal const int MaxAccountsPerApp = 5;
+
+    /// <summary>
+    /// Which existing row a "connect" request is about, or null when a new one should be created.
+    /// <paramref name="connectionId"/> restarts that account; <paramref name="add"/> asks for one more account (reusing an
+    /// unfinished sign-in rather than piling them up); neither keeps the single-account behaviour.
+    /// </summary>
+    internal static async Task<(IntegrationConnection? Existing, IResult? Refusal)> PickForConnectAsync(
+        IMongoDatabase db, string userId, string integrationKey, bool add, string? connectionId, CancellationToken ct)
+    {
+        var rows = await db.GetCollection<IntegrationConnection>("integrationConnections")
+            .Find(c => c.UserId == userId && c.IntegrationKey == integrationKey && c.Status != ConnectionStatus.Disconnected)
+            .SortBy(c => c.CreatedAt).ToListAsync(ct);
+        if (connectionId is not null)
+        {
+            var named = rows.FirstOrDefault(c => c.Id == connectionId) ?? await db.GetCollection<IntegrationConnection>("integrationConnections")
+                .Find(c => c.Id == connectionId && c.UserId == userId && c.IntegrationKey == integrationKey && c.SignedOutRemotely).FirstOrDefaultAsync(ct);
+            return named is null ? (null, Results.NotFound()) : (named, null);
+        }
+        if (!add) return (rows.FirstOrDefault(c => c.Status == ConnectionStatus.Connected) ?? rows.FirstOrDefault(), null);
+        var unfinished = rows.FirstOrDefault(c => c.Status != ConnectionStatus.Connected && c.ConnectedAt is null);
+        if (unfinished is not null) return (unfinished, null);
+        return rows.Count >= MaxAccountsPerApp
+            ? (null, Results.Problem(statusCode: 409, title: $"You can link up to {MaxAccountsPerApp} accounts. Disconnect one to add another."))
+            : (null, null);
+    }
+
+    /// <summary>
+    /// The same account linked twice would store and answer every message twice. When a new sign-in turns out to be an
+    /// account that is already connected, sign the new one out and say why. Returns true when it did.
+    /// </summary>
+    internal static async Task<bool> RejectDuplicateAsync(
+        IMongoDatabase db, IIntegrationProvider provider, IntegrationConnection connection, Func<IntegrationConnection, bool> isSameAccount, CancellationToken ct)
+    {
+        var connections = db.GetCollection<IntegrationConnection>("integrationConnections");
+        var others = await connections.Find(c => c.UserId == connection.UserId && c.IntegrationKey == connection.IntegrationKey
+            && c.Id != connection.Id && c.Status == ConnectionStatus.Connected).ToListAsync(ct);
+        // Only the newer of the two goes, so a reconnect of the original is never the one signed out.
+        if (!others.Any(o => o.CreatedAt <= connection.CreatedAt && isSameAccount(o))) return false;
+        await connections.UpdateOneAsync(c => c.Id == connection.Id, Builders<IntegrationConnection>.Update
+            .Set(c => c.Status, ConnectionStatus.Disconnected).Set(c => c.SignedOutRemotely, false)
+            .Set(c => c.LastError, "That account is already connected.")
+            .Set(c => c.DisconnectedAt, DateTime.UtcNow).Set(c => c.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
+        await provider.DisconnectAsync(connection.Id, ct);
+        return true;
+    }
+
+    /// <summary>"919812345678:12@s.whatsapp.net" and "919812345678@s.whatsapp.net" are the same phone; the part after ':' is the linked device.</summary>
+    internal static string PhoneOf(string accountIdentifier) => accountIdentifier.Split(':', '@')[0];
+
+    private static async Task<IResult> ConnectWhatsAppAsync(bool? add, string? connectionId, IMongoDatabase db, IEnumerable<IIntegrationProvider> providers, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         var catalog = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == WhatsAppKey).FirstOrDefaultAsync(ct);
         if (catalog is null || !catalog.IsEnabled) return Results.Problem(statusCode: 404, title: "WhatsApp is not available yet.");
 
         var connections = db.GetCollection<IntegrationConnection>("integrationConnections");
-        var existing = await connections.Find(c => c.UserId == who.UserId && c.IntegrationKey == WhatsAppKey && c.Status != ConnectionStatus.Disconnected)
-            .FirstOrDefaultAsync(ct);
+        var (existing, refusal) = await PickForConnectAsync(db, who.UserId, WhatsAppKey, add == true, connectionId, ct);
+        if (refusal is not null) return refusal;
 
         IntegrationConnection connection;
         if (existing is not null)
@@ -641,9 +705,9 @@ public static class IntegrationsModule
             var liveStatus = await provider.GetStatusAsync(connectionId, ct);
             if (liveStatus != connection.Status)
             {
-                await db.GetCollection<IntegrationConnection>("integrationConnections").UpdateOneAsync(
-                    c => c.Id == connectionId,
-                    Builders<IntegrationConnection>.Update.Set(c => c.Status, liveStatus).Set(c => c.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
+                var reconciled = Builders<IntegrationConnection>.Update.Set(c => c.Status, liveStatus).Set(c => c.UpdatedAt, DateTime.UtcNow);
+                if (liveStatus == ConnectionStatus.Disconnected && connection.ConnectedAt is not null) reconciled = reconciled.Set(c => c.SignedOutRemotely, true);
+                await db.GetCollection<IntegrationConnection>("integrationConnections").UpdateOneAsync(c => c.Id == connectionId, reconciled, cancellationToken: ct);
                 connection.Status = liveStatus;
             }
         }
@@ -678,6 +742,8 @@ public static class IntegrationsModule
             c => c.Id == connectionId,
             Builders<IntegrationConnection>.Update
                 .Set(c => c.Status, ConnectionStatus.Disconnected)
+                .Set(c => c.SignedOutRemotely, false)
+                .Set(c => c.LastError, null)
                 .Set(c => c.DisconnectedAt, DateTime.UtcNow)
                 .Set(c => c.UpdatedAt, DateTime.UtcNow),
             cancellationToken: ct);
@@ -703,6 +769,8 @@ public static class IntegrationsModule
             update = update.Set(c => c.Status, status);
             if (status == ConnectionStatus.Connected)
                 update = update.Set(c => c.ConnectedAt, DateTime.UtcNow).Set(c => c.LastActiveAt, DateTime.UtcNow);
+            if (status == ConnectionStatus.Disconnected && connection.Status != ConnectionStatus.Disconnected && connection.ConnectedAt is not null)
+                update = update.Set(c => c.SignedOutRemotely, true);
         }
         if (evt.AccountIdentifier is not null) update = update.Set(c => c.AccountIdentifier, evt.AccountIdentifier);
         if (evt.Error is not null) update = update.Set(c => c.LastError, evt.Error);
@@ -711,6 +779,10 @@ public static class IntegrationsModule
         var isMessageEvent = evt.EventType is IntegrationEvents.MessageReceived or IntegrationEvents.MessageSent;
         if (isMessageEvent) update = update.Set(c => c.LastActiveAt, DateTime.UtcNow);
         await connections.UpdateOneAsync(c => c.Id == evt.ConnectionId, update, cancellationToken: ct);
+
+        if (evt.Status == nameof(ConnectionStatus.Connected) && evt.AccountIdentifier is { } account
+            && await RejectDuplicateAsync(db, whatsApp, connection, o => o.AccountIdentifier is { } other && PhoneOf(other) == PhoneOf(account), ct))
+            return Results.Ok();
 
         var isGroup = evt.ChatId is not null && WhatsAppChat.IsGroup(evt.ChatId);
 
@@ -779,10 +851,10 @@ public static class IntegrationsModule
             || (settings.NotifyTags.Contains("unknown-number") && !isGroup && !isSavedContact)
             || (settings.NotifyTags.Contains("priority-contact") && highPriority);
         var forceNotify = matchedRules.Any(r => r.Actions.Any(a => a.Type == "Notify"));
-        var notify = forceNotify || (connection.NotificationsEnabled && passesMonitoring && passesNotifyFilter);
+        var notify = evt.EventType != IntegrationEvents.MessageSent && (forceNotify || (connection.NotificationsEnabled && passesMonitoring && passesNotifyFilter));
 
         // The event always goes out so an open chat view stays in sync; `notify` says whether it's also a
-        // bell/toast notification. MessageSent has its own flag (Outgoing message notifications).
+        // bell/toast notification. Messages going out never notify.
         await IntegrationEvents.PublishAsync(hub, connection.UserId, evt.EventType, new
         {
             connectionId = evt.ConnectionId,
@@ -798,7 +870,6 @@ public static class IntegrationsModule
                 ? await ResolveRecipientNameAsync(db, evt.ConnectionId, evt.ChatId, ct)
                 : evt.ChatName,
             notify,
-            notifyOutgoing = evt.EventType == IntegrationEvents.MessageSent && settings.OutgoingNotificationsEnabled,
             tags,
             priority = highPriority,
             sound = settings.NotificationSound,

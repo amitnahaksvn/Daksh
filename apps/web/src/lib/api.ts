@@ -225,6 +225,9 @@ export type ActivityItem = {
 export type AppDetail = { catalog: AppCatalogEntry; connection: ConnectionStatusDto | null };
 export type QrResponse = { qr: string | null; expiresAt: string | null; status: string };
 export type ConnectResponse = { connectionId: string; status: string };
+/** Which account a connect request is about: one more (`add`), an existing one (`connectionId`), or the only one. */
+export type AccountChoice = { add?: boolean; connectionId?: string | null };
+const accountQuery = ({ add, connectionId }: AccountChoice) => (add ? "?add=true" : connectionId ? `?connectionId=${encodeURIComponent(connectionId)}` : "");
 export type ShoppingStore = { key: string; name: string; home: string; searchUrl: string; connected: boolean; connectionId: string | null; cart: boolean; session: "none" | "signing_in" | "connected" | "unavailable" };
 export type ShoppingSession = { state: string; remote: boolean; streamUrl: string | null };
 export type CartItemResult = { query: string; status: "added" | "unavailable" | "not_found" | "failed"; title: string | null; price: string | null; note: string | null };
@@ -553,7 +556,8 @@ export const api = {
   // App catalogue + per-user connection lifecycle (distinct from the mock-adapter `integrations()` above).
   appCatalog: () => apiFetch<AppCatalogEntry[]>("/api/integrations"),
   appDetail: (integrationKey: string) => apiFetch<AppDetail>(`/api/integrations/${integrationKey}`),
-  connectWhatsApp: () => apiFetch<ConnectResponse>("/api/integrations/whatsapp/connect", { method: "POST" }),
+  appConnections: (integrationKey: string) => apiFetch<ConnectionStatusDto[]>(`/api/integrations/${integrationKey}/connections`),
+  connectWhatsApp: (which: AccountChoice = {}) => apiFetch<ConnectResponse>(`/api/integrations/whatsapp/connect${accountQuery(which)}`, { method: "POST" }),
   shoppingStores: () => apiFetch<ShoppingStore[]>("/api/integrations/shopping"),
   startShoppingSession: (key: string) => apiFetch<ShoppingSession>(`/api/integrations/shopping/${encodeURIComponent(key)}/session/start`, { method: "POST" }),
   shoppingSession: (key: string) => apiFetch<ShoppingSession>(`/api/integrations/shopping/${encodeURIComponent(key)}/session`),
@@ -707,7 +711,7 @@ export const api = {
   gmailMessage: (id: string) => apiFetch<GmailMessage>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}`),
   sendGmailMessage: (message: { to: string; subject: string; body: string; attachments?: { fileName: string; mimeType: string; data: string }[] }) =>
     apiFetch<{ messageId: string | null }>("/api/integrations/gmail/messages", json(message)),
-  connectTelegram: () => apiFetch<ConnectResponse>("/api/integrations/telegram/connect", { method: "POST" }),
+  connectTelegram: (which: AccountChoice = {}) => apiFetch<ConnectResponse>(`/api/integrations/telegram/connect${accountQuery(which)}`, { method: "POST" }),
   telegramState: (connectionId: string) => apiFetch<TelegramLoginState>(`/api/integrations/telegram/${connectionId}/state`),
   telegramPassword: (connectionId: string, password: string) => apiFetch<unknown>(`/api/integrations/telegram/${connectionId}/password`, json({ password })),
   telegramChats: (connectionId: string) => apiFetch<TelegramChat[]>(`/api/integrations/telegram/${connectionId}/chats`),

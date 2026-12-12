@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { Linkified } from "@/components/Linkified";
 import { DayDivider, EmojiButton, exportChat, sameDay } from "@/components/ChatExtras";
+import { ChatPhoto, JumpToLatest, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
 import { MessageTicks } from "@/components/WhatsAppThread";
 import { buttonClass, inputClass } from "@/components/ui";
 import { api, ApiError, type TelegramChat, type TelegramGroupInfo, type TelegramMessage, type TelegramPresence } from "@/lib/api";
@@ -28,25 +29,28 @@ function Attachment({ connectionId, m, onLoaded }: { connectionId: string; m: Te
   if (kind === "video") return <video src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 max-h-72 max-w-full rounded-lg" />;
   if (kind === "audio" || kind === "voice") return <audio src={src} controls preload="metadata" onLoadedMetadata={onLoaded} className="mb-1 w-60 max-w-full" aria-label={kind === "voice" ? "Voice message" : "Audio"} />;
   if (kind === "document") return <a href={src} download={m.fileName ?? "file"} className="mb-1 flex items-center gap-2 rounded-lg bg-black/10 px-3 py-2 text-xs font-semibold hover:bg-black/15"><span aria-hidden>📄</span><span className="min-w-0 truncate">{m.fileName ?? "Document"}</span><span className="shrink-0 opacity-70">Download</span></a>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <a href={src} target="_blank" rel="noreferrer"><img src={src} onLoad={onLoaded} alt={kind === "sticker" ? "Sticker" : "Telegram photo"} className={`mb-1 rounded-lg object-contain ${kind === "sticker" ? "max-h-32" : "max-h-72 max-w-full"}`} /></a>;
+  return <ChatPhoto src={src} onLoad={onLoaded} sticker={kind === "sticker"} alt={kind === "sticker" ? "Sticker" : "Telegram photo"} />;
 }
 
-function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForward, onEdit, onDelete, onStar, onTranslate, translation }: {
+function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForward, onEdit, onDelete, onStar, onTranslate, translation, onShowQuoted }: {
+  onShowQuoted: () => void;
   m: TelegramMessage; chat: TelegramChat; connectionId: string; onMediaLoaded: () => void;
   onReply: () => void; onReact: (emoji: string) => void; onForward: () => void; onEdit: () => void; onDelete: (forEveryone: boolean) => void; onStar: () => void;
   onTranslate: () => void; translation?: string;
 }) {
   const [menu, setMenu] = useState<"closed" | "actions" | "react" | "delete">("closed");
   const close = () => setMenu("closed");
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const gestures = useReplyGestures(onReply);
   const item = "block w-full rounded-lg px-3 py-1.5 text-left text-xs hover:bg-surface-2";
   if (m.deleted) return <div className={`max-w-[85%] rounded-xl border border-dashed border-line px-3 py-2 text-sm italic text-muted ${m.fromMe ? "self-end" : "self-start"}`}>🚫 {m.fromMe ? "You deleted this message" : "This message was deleted"}</div>;
   const showText = !(m.hasMedia && LABELS.has(m.text));
   const canEdit = m.fromMe && !m.mediaKind;
   return (
-    <div className={`relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.fromMe ? "self-end bg-accent text-accent-contrast" : "self-start bg-surface-2"}`}>
+    <div {...gestures} data-message-id={m.messageId} className={`group relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${m.fromMe ? "self-end bg-accent text-accent-contrast" : "self-start bg-surface-2"}`}>
+      <ReplyButton fromMe={m.fromMe} onReply={onReply} />
       {!m.fromMe && m.senderName && chat.isGroup && <p className="text-[11px] font-semibold text-muted">{m.senderName}</p>}
-      {m.replyToText && <div className={`mb-1 truncate rounded-lg border-l-2 px-2 py-1 text-xs opacity-80 ${m.fromMe ? "border-accent-contrast/50 bg-black/10" : "border-line bg-surface"}`}>{m.replyToText}</div>}
+      {m.replyToText && <button type="button" onClick={onShowQuoted} className={`mb-1 block w-full truncate rounded-lg border-l-2 px-2 py-1 text-left text-xs opacity-80 ${m.fromMe ? "border-accent-contrast/50 bg-black/10" : "border-line bg-surface"}`}>{m.replyToText}</button>}
       {m.hasMedia && <Attachment connectionId={connectionId} m={m} onLoaded={onMediaLoaded} />}
       {showText && <p className="whitespace-pre-wrap break-words"><Linkified text={m.text} /></p>}
       {translation && <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/10 px-2 py-1 text-xs"><span aria-hidden>🌐 </span>{translation}</p>}
@@ -57,12 +61,10 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
         {m.isAiGenerated && <span>🤖 Daksha</span>}
         <span>{new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
         {m.fromMe && <MessageTicks status={m.status ?? null} />}
-        <button type="button" onClick={() => setMenu(menu === "closed" ? "actions" : "closed")} aria-label="Message options" aria-expanded={menu !== "closed"} className="rounded px-1 text-xs opacity-60 hover:opacity-100">⋯</button>
+        <button type="button" onClick={(e) => { setAnchor(e.currentTarget); setMenu(menu === "closed" ? "actions" : "closed"); }} aria-label="Message options" aria-expanded={menu !== "closed"} className="rounded px-1 text-xs opacity-60 hover:opacity-100">⋯</button>
       </div>
-      {menu !== "closed" && (
-        <>
-          <button type="button" aria-label="Close menu" onClick={close} className="fixed inset-0 z-10 cursor-default" />
-          <div role="menu" className={`absolute z-20 w-44 rounded-xl border border-line bg-surface p-1 text-text shadow-[var(--shadow)] ${m.fromMe ? "right-0" : "left-0"} top-full mt-1`}>
+      {menu !== "closed" && anchor && (
+        <Popup anchor={anchor} onClose={close}>
             {menu === "actions" && <>
               <button role="menuitem" className={item} onClick={() => setMenu("react")}>React</button>
               <button role="menuitem" className={item} onClick={() => { onReply(); close(); }}>Reply</button>
@@ -80,8 +82,7 @@ function Bubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForw
               <button role="menuitem" className={`${item} text-danger`} onClick={() => { onDelete(false); close(); }}>Delete for me</button>
               <button role="menuitem" className={item} onClick={close}>Cancel</button>
             </>}
-          </div>
-        </>
+        </Popup>
       )}
     </div>
   );
@@ -154,21 +155,12 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
   const [search, setSearch] = useState<string | null>(null);
   const [showGroup, setShowGroup] = useState(false);
   const [translations, setTranslations] = useState<Record<string, string>>({});
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lastSeenId = useRef<string | null>(null);
+  const { scrollRef, onScroll, keepAtBottom, toBottom, away, unseen } = useChatScroll(messages);
+  const inputRef = useRef<HTMLInputElement>(null);
   const markedRead = useRef<string | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typing = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const last = messages?.[messages.length - 1]?.messageId ?? null;
-    if (last === lastSeenId.current) return;
-    lastSeenId.current = last;
-    const el = scrollRef.current;
-    if (el) requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
-  }, [messages]);
-  const keepAtBottom = useCallback(() => { const el = scrollRef.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 450) el.scrollTo({ top: el.scrollHeight }); }, []);
 
   const load = useCallback(async () => { try { setMessages(await api.telegramMessages(connectionId, chat.chatId, limit)); } catch { /* best-effort */ } }, [connectionId, chat.chatId, limit]);
   useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load]);
@@ -263,7 +255,8 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
       </div>
       {showGroup && chat.isGroup && <GroupPanel connectionId={connectionId} chat={chat} onClose={() => setShowGroup(false)} />}
       {search !== null && <div className="border-b border-line p-2"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search in this chat…" aria-label="Search in this chat" className={inputClass} autoFocus /></div>}
-      <div ref={scrollRef} className={`${bodyHeightClass} flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3`}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} onScroll={onScroll} className={`${bodyHeightClass} flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3`}>
         {!query && <button type="button" onClick={() => void loadOlder()} disabled={loadingOlder || noMoreOlder} className="mx-auto shrink-0 rounded-full border border-line px-3 py-1 text-xs font-semibold text-muted hover:text-text disabled:opacity-60">{loadingOlder ? "Loading…" : noMoreOlder ? "No older messages" : "Load older messages"}</button>}
         {!visible ? <p className="text-sm text-muted">Loading…</p>
           : visible.length === 0 ? <p className="text-sm text-muted">{query ? "No messages match." : "No messages yet."}</p>
@@ -271,7 +264,8 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
             <div key={m.messageId} className="contents">
               {(i === 0 || !sameDay(visible[i - 1].timestamp, m.timestamp)) && <DayDivider iso={m.timestamp} />}
               <Bubble m={m} chat={chat} connectionId={connectionId} onMediaLoaded={keepAtBottom}
-                onReply={() => setReplyingTo(m)}
+                onReply={() => { setReplyingTo(m); setEditing(null); inputRef.current?.focus(); }}
+                onShowQuoted={() => { if (m.replyToId) showMessage(scrollRef.current, m.replyToId); }}
                 onReact={(e) => void run(() => api.reactTelegramMessage(connectionId, chat.chatId, m.messageId, e), "Could not react to the message.")}
                 onForward={() => setForwarding(m)}
                 onEdit={() => { setEditing(m); setReplyingTo(null); setText(m.text); }}
@@ -280,6 +274,8 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
                 onTranslate={() => void translate(m)} translation={translations[m.messageId]} />
             </div>
           ))}
+      </div>
+      {away && <JumpToLatest unseen={unseen} onClick={toBottom} />}
       </div>
       {(replyingTo || editing || file) && (
         <div className="flex items-center justify-between gap-2 border-t border-line bg-surface-2 px-3 py-2 text-xs">
@@ -291,7 +287,7 @@ export function TelegramThreadView({ connectionId, chat, onClose, onSent, bodyHe
         <input ref={fileInput} type="file" className="sr-only" aria-label="Attach a file" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setEditing(null); } e.target.value = ""; }} />
         <button type="button" onClick={() => fileInput.current?.click()} disabled={busy || editing !== null} aria-label="Attach a photo, video, voice note or file" title="Attach" className="shrink-0 rounded-full p-2 text-lg leading-none opacity-70 hover:bg-surface-2 hover:opacity-100 disabled:opacity-40">📎</button>
         <EmojiButton plain disabled={busy} onPick={(e) => onType(text + e)} />
-        <input value={text} onChange={(e) => onType(e.target.value)} onBlur={stopTyping} onPaste={(e) => { const f = e.clipboardData.files?.[0]; if (f) { e.preventDefault(); pickFile(f); } }} onKeyDown={(e) => { if (e.key === "Enter") void send(); }} placeholder={file ? "Add a caption…" : editing ? "Edit your message…" : "Write a message…"} aria-label="Message" className={`${inputClass} min-w-0 flex-1 !rounded-full`} />
+        <input ref={inputRef} value={text} onChange={(e) => onType(e.target.value)} onBlur={stopTyping} onPaste={(e) => { const f = e.clipboardData.files?.[0]; if (f) { e.preventDefault(); pickFile(f); } }} onKeyDown={(e) => { if (e.key === "Enter") void send(); }} placeholder={file ? "Add a caption…" : editing ? "Edit your message…" : "Write a message…"} aria-label="Message" className={`${inputClass} min-w-0 flex-1 !rounded-full`} />
         <button onClick={() => void send()} disabled={busy || (!file && !text.trim())} className={`${buttonClass} shrink-0 !px-4 !py-2`}>{busy ? "…" : editing ? "Save" : "Send"}</button>
       </div>
       {notice && <p role="status" className="px-3 pb-2 text-xs text-accent">{notice}</p>}

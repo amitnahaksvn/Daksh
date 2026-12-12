@@ -2,13 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getIntegrationsHub } from "@/lib/signalr";
 
-type Kind = "incoming" | "outgoing" | "reminder";
+type Kind = "incoming" | "reminder";
 type Toast = { id: string; kind: Kind; title: string; body: string; isGroup: boolean; source?: string };
 const TOAST_LIFETIME_MS = 6000;
 
 const KIND_STYLE: Record<Kind, { tint: string; bar: string; label: string }> = {
   incoming: { tint: "bg-lime text-on-tint", bar: "bg-lime", label: "New message" },
-  outgoing: { tint: "bg-surface-2 text-text", bar: "bg-muted", label: "Sent" },
   reminder: { tint: "bg-pink text-on-tint", bar: "bg-pink", label: "Reminder" },
 };
 
@@ -19,13 +18,6 @@ function KindIcon({ kind, isGroup }: { kind: Kind; isGroup: boolean }) {
       <svg {...common} className="toast-ring h-5 w-5">
         <path d="M6 10a6 6 0 1 1 12 0c0 3 1 4.5 1.5 5.5H4.5C5 14.5 6 13 6 10Z" />
         <path d="M9.5 18.5a2.5 2.5 0 0 0 5 0" />
-      </svg>
-    );
-  if (kind === "outgoing")
-    return (
-      <svg {...common}>
-        <path d="M21 3 10.5 13.5" />
-        <path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" />
       </svg>
     );
   if (isGroup)
@@ -116,16 +108,6 @@ export function ToastHost() {
         isGroup: payload.isGroup ?? false,
       });
     };
-    const onSent = (payload: { connectionId: string; chatName?: string; isGroup?: boolean; preview?: string; timestamp?: string; notifyOutgoing?: boolean }) => {
-      if (!payload.notifyOutgoing) return;
-      add({
-        id: `out:${payload.connectionId}:${payload.timestamp ?? Date.now()}`,
-        kind: "outgoing",
-        title: `To ${payload.chatName ?? (payload.isGroup ? "a group" : "a contact")}`,
-        body: payload.preview ?? "",
-        isGroup: payload.isGroup ?? false,
-      });
-    };
     const onReminder = (payload: { connectionId: string; chatName?: string; text: string; dueAt?: string }) => {
       add({
         id: `reminder:${payload.connectionId}:${payload.dueAt ?? Date.now()}:${payload.text}`,
@@ -148,12 +130,10 @@ export function ToastHost() {
       });
     };
     hub.on("TelegramMessageReceived", onTelegram);
-    hub.on("WhatsAppMessageSent", onSent);
     hub.on("WhatsAppReminderDue", onReminder);
     return () => {
       hub.off("WhatsAppReminderDue", onReminder);
       hub.off("WhatsAppMessageReceived", onMessage);
-      hub.off("WhatsAppMessageSent", onSent);
       hub.off("TelegramMessageReceived", onTelegram);
     };
   }, []);

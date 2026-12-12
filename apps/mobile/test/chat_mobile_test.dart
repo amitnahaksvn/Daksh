@@ -23,8 +23,8 @@ Map<String, dynamic> _msg(String id, String text, {bool fromMe = false, Map<Stri
     };
 
 FakeServer _server() => FakeServer({
-      'GET /api/integrations/whatsapp': (_) => {'connection': {'status': 'Connected', 'connectionId': 'c1'}},
-      'GET /api/integrations/telegram': (_) => {'connection': {'status': 'Connected', 'connectionId': 'c2'}},
+      'GET /api/integrations/whatsapp/connections': (_) => [{'status': 'Connected', 'connectionId': 'c1', 'accountIdentifier': '919800000001:3@s.whatsapp.net'}],
+      'GET /api/integrations/telegram/connections': (_) => [{'status': 'Connected', 'connectionId': 'c2', 'accountIdentifier': '@me'}],
       'GET $_wa/chats': (_) => [
             {'chatId': 'raj@s.whatsapp.net', 'chatName': 'Raj', 'isGroup': false, 'lastMessagePreview': 'hi', 'unreadCount': 2, 'pinned': false, 'archived': false},
             {'chatId': 'fam@g.us', 'chatName': 'Family', 'isGroup': true, 'lastMessagePreview': 'dinner?', 'unreadCount': 0, 'pinned': true, 'archived': false},

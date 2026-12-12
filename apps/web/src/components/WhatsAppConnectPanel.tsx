@@ -1,13 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { ChatAccounts } from "@/components/ChatAccounts";
 import { BrandTile, StatusChip } from "@/components/integrations";
-import { buttonClass, ErrorState, Loading, Notice } from "@/components/ui";
+import { buttonClass, Loading, Notice } from "@/components/ui";
 import { WhatsAppSettingsModal } from "@/components/WhatsAppSettingsModal";
 import { api, ApiError, type AppDetail, type ConnectionStatusValue } from "@/lib/api";
 import { getIntegrationsHub } from "@/lib/signalr";
 import { setChatShown, useHiddenChatConnections } from "@/lib/chatVisibility";
-import { useApi } from "@/lib/useApi";
 
 const PAIRING_STEPS = [
   "Open WhatsApp on your phone.",
@@ -21,7 +21,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
   const [status, setStatus] = useState<ConnectionStatusValue>(detail.connection?.status ?? "NotConnected");
   const [qr, setQr] = useState<string | null>(null);
   const [accountIdentifier, setAccountIdentifier] = useState<string | null>(detail.connection?.accountIdentifier ?? null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(detail.connection?.status === "Error" ? detail.connection.lastError : null);
   const [busy, setBusy] = useState(false);
   const hiddenChats = useHiddenChatConnections();
   const subscribedConnectionId = useRef<string | null>(null);
@@ -240,14 +240,7 @@ function ConnectPanel({ detail, onChanged }: { detail: AppDetail; onChanged: () 
   );
 }
 
-/** Self-contained: fetches its own WhatsApp connection detail, so it can be dropped into a modal or a page. */
+/** Self-contained: fetches its own WhatsApp accounts, so it can be dropped into a modal or a page. */
 export function WhatsAppConnectPanel() {
-  const { state, reload } = useApi(() => api.appDetail("whatsapp"));
-  return (
-    <>
-      {state.status === "loading" && <Loading />}
-      {state.status === "error" && <ErrorState error={state.error} onRetry={reload} />}
-      {state.status === "ready" && <ConnectPanel detail={state.data} onChanged={reload} />}
-    </>
-  );
+  return <ChatAccounts app="whatsapp" panel={ConnectPanel} />;
 }

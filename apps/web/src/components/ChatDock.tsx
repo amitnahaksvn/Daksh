@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { accountName } from "@/components/ChatAccounts";
 import { BrandIcon, BrandTile } from "@/components/integrations";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { ChatThread, chatDisplayName } from "@/components/WhatsAppChatsPanel";
@@ -10,7 +11,7 @@ import { useHiddenChatConnections } from "@/lib/chatVisibility";
 import { getIntegrationsHub } from "@/lib/signalr";
 
 type Channel = "whatsapp" | "telegram";
-type Account = { connectionId: string; chats: WhatsAppChat[] | TelegramChat[]; status: string; error: string | null };
+type Account = { channel: Channel; connectionId: string; name: string; chats: WhatsAppChat[] | TelegramChat[]; status: string; error: string | null };
 type Row = { channel: Channel; connectionId: string; chatId: string; name: string; isGroup: boolean; preview: string; at: string; unread: number; pinned?: boolean; muted?: boolean };
 
 const LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", telegram: "Telegram" };
@@ -20,7 +21,8 @@ const BRAND: Record<Channel, { icon: string; color: string }> = {
   telegram: { icon: "SiTelegram", color: "#26A5E4" },
 };
 const MAX_WINDOWS = 3;
-type ChatWindow = { channel: Channel; chatId: string; minimized: boolean };
+type ChatWindow = { channel: Channel; connectionId: string; chatId: string; minimized: boolean };
+const sameWindow = (a: ChatWindow, connectionId: string, chatId: string) => a.connectionId === connectionId && a.chatId === chatId;
 export const OPEN_CHAT_EVENT = "daksh:open-chat";
 
 /** Ask the chat sidebar to open (optionally on a given channel) from anywhere in the app. */
@@ -61,38 +63,33 @@ function shortTime(iso: string): string {
 export function ChatDock() {
   const desktop = useDesktop();
   const hidden = useHiddenChatConnections();
-  const [accounts, setAccounts] = useState<Partial<Record<Channel, Account>>>({});
-  // The panel is always there but minimized to a slim strip. It opens by itself only when there is something unread (and
-  // stays open while you use it), and the person can open or minimize it by hand. Nothing is remembered between visits.
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [userOpen, setUserOpen] = useState(false);
   const [dismissedUnread, setDismissedUnread] = useState(0);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [windows, setWindows] = useState<ChatWindow[]>([]);
   const [query, setQuery] = useState("");
-  const [closedGroups, setClosedGroups] = useState<Set<Channel>>(new Set());
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
 
   // The last accounts we successfully saw. A failed or in-between refresh must never make the panel vanish.
-  const accountsRef = useRef<Partial<Record<Channel, Account>>>({});
+  const accountsRef = useRef<Account[]>([]);
   const refresh = useCallback(async () => {
-    type Probe = { ok: true; connection: { connectionId: string; status: string; lastError: string | null } | null } | { ok: false };
-    const probe = (key: Channel): Promise<Probe> => api.appDetail(key).then((d): Probe => ({ ok: true, connection: d.connection }), (): Probe => ({ ok: false }));
-    const [wa, tg] = await Promise.all([probe("whatsapp"), probe("telegram")]);
-    const previous = accountsRef.current;
-    const next: Partial<Record<Channel, Account>> = {};
-    const settle = async (channel: Channel, p: Probe) => {
-      if (!p.ok) { if (previous[channel]) next[channel] = previous[channel]; return; } // transient failure: keep what we had
-      const c = p.connection;
-      if (!c) return; // never connected: nothing to show
+    const load = async (channel: Channel): Promise<Account[]> => {
+      const previous = accountsRef.current.filter((a) => a.channel === channel);
+      const connections = await api.appConnections(channel).catch(() => null);
+      if (!connections) return previous; // transient failure: keep what we had
       // Any existing connection stays in the panel, so a problem is visible where the chats are. Chats are only fetched
       // while the connection is up; otherwise the last known ones stay (dimmed) next to the problem.
-      const fallback = previous[channel]?.connectionId === c.connectionId ? previous[channel]!.chats : [];
-      const up = c.status === "Connected" || c.status === "Connecting";
-      const chats = !up ? fallback : channel === "whatsapp"
-        ? await api.whatsAppChats(c.connectionId).catch(() => fallback)
-        : await api.telegramChats(c.connectionId).catch(() => fallback);
-      next[channel] = { connectionId: c.connectionId, chats, status: c.status, error: c.lastError } as Account;
+      return Promise.all(connections.map(async (c) => {
+        const fallback = previous.find((a) => a.connectionId === c.connectionId)?.chats ?? [];
+        const up = c.status === "Connected" || c.status === "Connecting";
+        const chats = !up ? fallback : channel === "whatsapp"
+          ? await api.whatsAppChats(c.connectionId).catch(() => fallback)
+          : await api.telegramChats(c.connectionId).catch(() => fallback);
+        return { channel, connectionId: c.connectionId, name: accountName(channel, c.accountIdentifier), chats, status: c.status, error: c.lastError } as Account;
+      }));
     };
-    await Promise.all([settle("whatsapp", wa), settle("telegram", tg)]);
+    const next = (await Promise.all([load("whatsapp"), load("telegram")])).flat();
     accountsRef.current = next;
     setAccounts(next);
   }, []);
@@ -124,7 +121,7 @@ export function ChatDock() {
       const channel = (e as CustomEvent<{ channel?: Channel }>).detail?.channel;
       setUserOpen(true);
       setOverlayOpen(true);
-      if (channel) setClosedGroups((g) => { const n = new Set(g); n.delete(channel); return n; });
+      if (channel) setClosedGroups((g) => { const n = new Set(g); for (const a of accountsRef.current) if (a.channel === channel) n.delete(a.connectionId); return n; });
       void refresh();
     };
     window.addEventListener(OPEN_CHAT_EVENT, onOpen);
@@ -132,28 +129,30 @@ export function ChatDock() {
   }, [refresh]);
 
   /** Opens a conversation as its own window next to the sidebar (or brings the existing one forward). */
-  function openWindow(channel: Channel, chatId: string) {
+  function openWindow(channel: Channel, connectionId: string, chatId: string) {
     setWindows((w) => {
-      const rest = w.filter((x) => !(x.channel === channel && x.chatId === chatId));
-      return [{ channel, chatId, minimized: false }, ...rest].slice(0, MAX_WINDOWS);
+      const rest = w.filter((x) => !sameWindow(x, connectionId, chatId));
+      return [{ channel, connectionId, chatId, minimized: false }, ...rest].slice(0, MAX_WINDOWS);
     });
     if (!desktop) setOverlayOpen(false);
   }
-  const closeWindow = (channel: Channel, chatId: string) => setWindows((w) => w.filter((x) => !(x.channel === channel && x.chatId === chatId)));
-  const toggleMinimize = (channel: Channel, chatId: string) =>
-    setWindows((w) => w.map((x) => (x.channel === channel && x.chatId === chatId ? { ...x, minimized: !x.minimized } : x)));
+  const closeWindow = (connectionId: string, chatId: string) => setWindows((w) => w.filter((x) => !sameWindow(x, connectionId, chatId)));
+  const toggleMinimize = (connectionId: string, chatId: string) =>
+    setWindows((w) => w.map((x) => (sameWindow(x, connectionId, chatId) ? { ...x, minimized: !x.minimized } : x)));
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (Object.keys(accounts) as Channel[])
-      .filter((c) => accounts[c] && !hidden.has(accounts[c]!.connectionId))
-      .map((channel) => {
-        const account = accounts[channel]!;
+    return accounts
+      .filter((a) => !hidden.has(a.connectionId))
+      .map((account) => {
+        const { channel } = account;
+        // With more than one account on an app, each group says whose it is.
+        const label = accounts.filter((a) => a.channel === channel).length > 1 ? `${LABEL[channel]} · ${account.name}` : LABEL[channel];
         const rows: Row[] = channel === "whatsapp"
           ? (account.chats as WhatsAppChat[]).filter((c) => !c.archived).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: chatDisplayName(c), isGroup: c.isGroup, preview: c.lastMessagePreview, at: c.lastMessageAt, unread: c.unreadCount, pinned: c.pinned, muted: Boolean(c.mutedUntil && new Date(c.mutedUntil).getTime() > Date.now()) }))
           : (account.chats as TelegramChat[]).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: c.name, isGroup: c.isGroup, preview: c.lastMessagePreview ?? "", at: c.lastMessageAt ?? "", unread: c.unreadCount }));
         const filtered = q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)) : rows;
-        return { channel, connectionId: account.connectionId, rows: filtered, unread: rows.reduce((n, r) => n + r.unread, 0), status: account.status, error: account.error };
+        return { channel, label, connectionId: account.connectionId, rows: filtered, unread: rows.reduce((n, r) => n + r.unread, 0), status: account.status, error: account.error };
       });
   }, [accounts, hidden, query]);
 
@@ -196,32 +195,33 @@ export function ChatDock() {
       style={{ right: desktop ? "calc(var(--chat-rail-w, 0rem) + 0.5rem)" : "0" }}
     >
       {windows.map((w) => {
-        const group = groups.find((g) => g.channel === w.channel);
+        const group = groups.find((g) => g.connectionId === w.connectionId);
         if (!group) return null;
-        const wa = w.channel === "whatsapp" ? (accounts.whatsapp?.chats as WhatsAppChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
-        const tg = w.channel === "telegram" ? (accounts.telegram?.chats as TelegramChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
+        const chats = accounts.find((a) => a.connectionId === w.connectionId)?.chats;
+        const wa = w.channel === "whatsapp" ? (chats as WhatsAppChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
+        const tg = w.channel === "telegram" ? (chats as TelegramChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
         const name = wa ? chatDisplayName(wa) : tg?.name ?? "Chat";
         const brand = BRAND[w.channel];
         return (
           <section
-            key={`${w.channel}:${w.chatId}`}
+            key={`${w.connectionId}:${w.chatId}`}
             aria-label={`Chat with ${name}`}
             className={`chat-window pointer-events-auto flex w-[min(24rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-t-2xl border border-b-0 border-line bg-surface shadow-[0_-6px_28px_rgb(0_0_0/0.22)] ${w.minimized ? "" : "h-[min(32rem,calc(100vh-3rem))]"}`}
           >
             {(w.minimized || w.channel !== "whatsapp") && <header className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-2">
-              <button type="button" onClick={() => toggleMinimize(w.channel, w.chatId)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-label={w.minimized ? `Expand chat with ${name}` : `Minimise chat with ${name}`}>
+              <button type="button" onClick={() => toggleMinimize(w.connectionId, w.chatId)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-label={w.minimized ? `Expand chat with ${name}` : `Minimise chat with ${name}`}>
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white"><BrandIcon icon={brand.icon} color={brand.color} size={14} /></span>
                 <span className="truncate text-sm font-bold">{name}</span>
               </button>
-              <button type="button" onClick={() => toggleMinimize(w.channel, w.chatId)} aria-label={w.minimized ? "Expand" : "Minimise"} className="rounded-full px-2 text-muted hover:bg-line hover:text-text">{w.minimized ? "▢" : "–"}</button>
-              <button type="button" onClick={() => closeWindow(w.channel, w.chatId)} aria-label="Close chat" className="rounded-full px-2 text-muted hover:bg-line hover:text-text">✕</button>
+              <button type="button" onClick={() => toggleMinimize(w.connectionId, w.chatId)} aria-label={w.minimized ? "Expand" : "Minimise"} className="rounded-full px-2 text-muted hover:bg-line hover:text-text">{w.minimized ? "▢" : "–"}</button>
+              <button type="button" onClick={() => closeWindow(w.connectionId, w.chatId)} aria-label="Close chat" className="rounded-full px-2 text-muted hover:bg-line hover:text-text">✕</button>
             </header>}
             {!w.minimized && (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {w.channel === "whatsapp" && wa ? (
-                  <ChatThread connectionId={group.connectionId} chat={wa} onClose={() => closeWindow(w.channel, w.chatId)} onMinimize={() => toggleMinimize(w.channel, w.chatId)} onSent={() => void refresh()} embedded bodyHeightClass="h-[min(14rem,calc(100vh-17rem))]" />
+                  <ChatThread connectionId={group.connectionId} chat={wa} onClose={() => closeWindow(w.connectionId, w.chatId)} onMinimize={() => toggleMinimize(w.connectionId, w.chatId)} onSent={() => void refresh()} embedded bodyHeightClass="h-[min(14rem,calc(100vh-17rem))]" />
                 ) : tg ? (
-                  <TelegramThread connectionId={group.connectionId} chat={tg} onBack={() => closeWindow(w.channel, w.chatId)} embedded heightClass="h-full" />
+                  <TelegramThread connectionId={group.connectionId} chat={tg} onBack={() => closeWindow(w.connectionId, w.chatId)} embedded heightClass="h-full" />
                 ) : (
                   <p className="p-4 text-sm text-muted">Loading…</p>
                 )}
@@ -244,7 +244,7 @@ export function ChatDock() {
           {totalUnread > 0 && <span className="absolute -right-1 -top-1">{badge(totalUnread)}</span>}
         </button>
         {groups.map((g) => (
-          <button key={g.channel} type="button" onClick={() => { setCollapsedPersisted(false); setClosedGroups((c) => { const n = new Set(c); n.delete(g.channel); return n; }); }} aria-label={`${LABEL[g.channel]}, ${g.unread} unread`} className="relative flex h-9 w-9 items-center justify-center rounded-full bg-surface-2 text-lg hover:bg-line">
+          <button key={g.connectionId} type="button" title={g.label} onClick={() => { setCollapsedPersisted(false); setClosedGroups((c) => { const n = new Set(c); n.delete(g.connectionId); return n; }); }} aria-label={`${g.label}, ${g.unread} unread`} className="relative flex h-9 w-9 items-center justify-center rounded-full bg-surface-2 text-lg hover:bg-line">
             <BrandIcon icon={BRAND[g.channel].icon} color={BRAND[g.channel].color} size={22} />
             {g.unread > 0 && <span className="absolute -right-1 -top-1">{badge(g.unread)}</span>}
             {g.status !== "Connected" && <span aria-label="Connection problem" className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-danger ring-2 ring-[var(--surface)]" />}
@@ -288,18 +288,18 @@ export function ChatDock() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
             {groups.map((g) => {
-              const open = !closedGroups.has(g.channel);
+              const open = !closedGroups.has(g.connectionId);
               return (
-                <section key={g.channel} className="mb-2">
+                <section key={g.connectionId} className="mb-2">
                   <button
                     type="button"
                     aria-expanded={open}
-                    onClick={() => setClosedGroups((c) => { const n = new Set(c); if (n.has(g.channel)) n.delete(g.channel); else n.add(g.channel); return n; })}
+                    onClick={() => setClosedGroups((c) => { const n = new Set(c); if (n.has(g.connectionId)) n.delete(g.connectionId); else n.add(g.connectionId); return n; })}
                     className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-xs font-bold uppercase tracking-wide text-muted hover:bg-surface-2"
                   >
                     <span aria-hidden className={`transition-transform ${open ? "rotate-90" : ""}`}>›</span>
                     <BrandTile icon={BRAND[g.channel].icon} color={BRAND[g.channel].color} size={24} />
-                    <span className="flex-1">{LABEL[g.channel]}</span>
+                    <span className="flex-1 truncate">{g.label}</span>
                     {badge(g.unread)}
                   </button>
                   {connectionIssue(g.status, g.error) && (
@@ -314,7 +314,7 @@ export function ChatDock() {
                     <ul className={g.status === "Connected" ? "" : "opacity-60"}>
                       {g.rows.map((r) => (
                         <li key={r.chatId}>
-                          <button type="button" onClick={() => openWindow(r.channel, r.chatId)} className="flex w-full items-center gap-2 rounded-xl px-1.5 py-1.5 text-left hover:bg-surface-2">
+                          <button type="button" onClick={() => openWindow(r.channel, r.connectionId, r.chatId)} className="flex w-full items-center gap-2 rounded-xl px-1.5 py-1.5 text-left hover:bg-surface-2">
                             <span className="relative shrink-0">
                               <ChatAvatar channel={r.channel} connectionId={r.connectionId} chatId={r.chatId} name={r.name} isGroup={r.isGroup} size={32} />
                             </span>

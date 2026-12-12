@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ChatAvatar } from "@/components/ChatAvatar";
 import { Linkified } from "@/components/Linkified";
 import { DayDivider, EmojiButton, exportChat, sameDay } from "@/components/ChatExtras";
+import { ChatPhoto, JumpToLatest, Popup, ReplyButton, showMessage, useChatScroll, useReplyGestures } from "@/components/ChatParts";
 import { buttonClass, inputClass } from "@/components/ui";
 import { api, ApiError, type WhatsAppChat, type WhatsAppGroupInfo, type WhatsAppMessage, type WhatsAppPresence, type WhatsAppReaction } from "@/lib/api";
 import { getIntegrationsHub } from "@/lib/signalr";
@@ -75,13 +76,13 @@ function MessageMedia({ connectionId, m, onLoaded }: { connectionId: string; m: 
       </a>
     );
   }
-  // eslint-disable-next-line @next/next/no-img-element
-  return <a href={src} target="_blank" rel="noreferrer"><img src={src} onLoad={onLoaded} alt={kind === "sticker" ? "Sticker" : "WhatsApp photo"} className={`mb-1 rounded-lg object-contain ${kind === "sticker" ? "max-h-32" : "max-h-72 max-w-full"}`} /></a>;
+  return <ChatPhoto src={src} onLoad={onLoaded} sticker={kind === "sticker"} alt={kind === "sticker" ? "Sticker" : "WhatsApp photo"} />;
 }
 
 const LABELS = new Set(["📷 Photo", "🎥 Video", "🎤 Voice message", "📄 Document", "Sticker"]);
 
-function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForward, onEdit, onDelete, onStar, onTranslate, translation }: {
+function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact, onForward, onEdit, onDelete, onStar, onTranslate, translation, onShowQuoted }: {
+  onShowQuoted: () => void;
   m: WhatsAppMessage; chat: WhatsAppChat; connectionId: string; onMediaLoaded: () => void;
   onReply: () => void; onReact: (emoji: string) => void; onForward: () => void; onEdit: () => void; onDelete: (forEveryone: boolean) => void; onStar: () => void;
   onTranslate: () => void; translation?: string;
@@ -93,6 +94,8 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
   const canEdit = m.fromMe && !m.deleted && !m.mediaKind && age < EDIT_WINDOW_MS;
   const canDeleteForAll = m.fromMe && !m.deleted && age < DELETE_FOR_EVERYONE_MS;
   const close = () => setMenu("closed");
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const gestures = useReplyGestures(onReply);
   const item = "block w-full rounded-lg px-3 py-1.5 text-left text-xs hover:bg-surface-2";
 
   if (m.deleted) {
@@ -104,10 +107,11 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
   }
   const showText = !(m.hasMedia && LABELS.has(m.text));
   return (
-    <div className={`group relative w-fit min-w-[4.5rem] max-w-[80%] rounded-lg px-2 py-1 text-[13px] leading-[1.3] text-[var(--wa-text)] shadow-sm ${m.fromMe ? "self-end rounded-tr-none bg-[var(--wa-out)]" : "rounded-tl-none bg-[var(--wa-in)]"}`}>
+    <div {...gestures} data-message-id={m.messageId} className={`group relative w-fit min-w-[4.5rem] max-w-[80%] rounded-lg px-2 py-1 text-[13px] leading-[1.3] text-[var(--wa-text)] shadow-sm ${m.fromMe ? "self-end rounded-tr-none bg-[var(--wa-out)]" : "rounded-tl-none bg-[var(--wa-in)]"}`}>
+      <ReplyButton fromMe={m.fromMe} onReply={onReply} />
       {!m.fromMe && chat.isGroup && <p className="text-xs font-medium text-[var(--wa-accent)]">{m.chatName ?? "Unknown"}</p>}
       {m.quotedText && (
-        <div className={`mb-1 truncate rounded-md border-l-4 border-[var(--wa-accent)] px-2 py-1 text-xs text-[var(--wa-meta)] ${m.fromMe ? "bg-[var(--wa-quote-out)]" : "bg-[var(--wa-quote-in)]"}`}>{m.quotedText}</div>
+        <button type="button" onClick={onShowQuoted} className={`mb-1 block w-full truncate rounded-md border-l-4 border-[var(--wa-accent)] px-2 py-1 text-left text-xs text-[var(--wa-meta)] ${m.fromMe ? "bg-[var(--wa-quote-out)]" : "bg-[var(--wa-quote-in)]"}`}>{m.quotedText}</button>
       )}
       {m.hasMedia && m.mediaKind && <MessageMedia connectionId={connectionId} m={m} onLoaded={onMediaLoaded} />}
       {!m.hasMedia && m.mediaKind === "video" && <p className="opacity-80">🎥 Video</p>}
@@ -123,14 +127,12 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
         {m.edited && <span className="text-[10px] italic opacity-70">edited</span>}
         <span className="text-[10px] opacity-70">{new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
         {m.fromMe && <MessageTicks status={m.status} />}
-        <button type="button" onClick={() => { setOpenedAt(Date.now()); setMenu(menu === "closed" ? "actions" : "closed"); }} aria-label="Message options" aria-expanded={menu !== "closed"} className="rounded px-1 text-xs opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-80">⋯</button>
+        <button type="button" onClick={(e) => { setAnchor(e.currentTarget); setOpenedAt(Date.now()); setMenu(menu === "closed" ? "actions" : "closed"); }} aria-label="Message options" aria-expanded={menu !== "closed"} className="rounded px-1 text-xs opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-80 [@media(hover:none)]:opacity-70">⋯</button>
       </div>
       {m.fromMe && m.isAiGenerated && <p className="mt-0.5 text-right text-[9px] italic opacity-60">🤖 Reply by AI Assistant</p>}
 
-      {menu !== "closed" && (
-        <>
-          <button type="button" aria-label="Close menu" onClick={close} className="fixed inset-0 z-10 cursor-default" />
-          <div role="menu" className={`absolute z-20 w-44 rounded-xl border border-line bg-surface p-1 text-text shadow-[var(--shadow)] ${m.fromMe ? "right-0" : "left-0"} top-full mt-1`}>
+      {menu !== "closed" && anchor && (
+        <Popup anchor={anchor} onClose={close}>
             {menu === "actions" && (
               <>
                 <button role="menuitem" className={item} onClick={() => setMenu("react")}>React</button>
@@ -155,8 +157,7 @@ function MessageBubble({ m, chat, connectionId, onMediaLoaded, onReply, onReact,
                 <p className="px-3 pb-1 pt-0.5 text-[10px] text-muted">&ldquo;For me&rdquo; removes it from Daksha only.</p>
               </>
             )}
-          </div>
-        </>
+        </Popup>
       )}
     </div>
   );
@@ -279,28 +280,14 @@ export function ChatThread({ connectionId, chat, onClose, onMinimize, onSent, bo
   const [search, setSearch] = useState<string | null>(null);
   const [showGroup, setShowGroup] = useState(false);
   const [more, setMore] = useState(false);
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [translations, setTranslations] = useState<Record<string, string>>({});
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lastSeenId = useRef<string | null>(null);
+  const { scrollRef, onScroll, keepAtBottom, toBottom, away, unseen } = useChatScroll(messages);
+  const inputRef = useRef<HTMLInputElement>(null);
   const markedRead = useRef<string | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typing = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  // Always land on the newest message when a chat opens, and follow along as new ones arrive.
-  useEffect(() => {
-    const last = messages?.[messages.length - 1]?.messageId ?? null;
-    if (last === lastSeenId.current) return;
-    lastSeenId.current = last;
-    const el = scrollRef.current;
-    if (el) requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
-  }, [messages]);
-
-  // A photo or video finishing loading grows the thread; if the reader was at the bottom, stay there.
-  const keepAtBottom = useCallback(() => {
-    const el = scrollRef.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 450) el.scrollTo({ top: el.scrollHeight });
-  }, []);
 
   const load = useCallback(async () => {
     try { setMessages(await api.whatsAppChatMessages(connectionId, chat.chatId)); } catch { /* best-effort */ }
@@ -402,12 +389,11 @@ export function ChatThread({ connectionId, chat, onClose, onMinimize, onSent, bo
           <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
         </button>
         <span className="relative">
-          <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} aria-label="More chat options" title="More" className={hdrBtn}>
+          <button type="button" onClick={(e) => { setMoreAnchor(e.currentTarget); setMore((v) => !v); }} aria-expanded={more} aria-label="More chat options" title="More" className={hdrBtn}>
             <svg aria-hidden viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
           </button>
-          {more && (<>
-            <button type="button" aria-label="Close menu" onClick={() => setMore(false)} className="fixed inset-0 z-10 cursor-default" />
-            <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-56 rounded-xl border border-line bg-surface p-1 text-text shadow-[var(--shadow)]">
+          {more && moreAnchor && (
+            <Popup anchor={moreAnchor} onClose={() => setMore(false)} width={224}>
               {chat.isGroup && <button role="menuitem" className={menuItem} onClick={() => { setMore(false); setShowGroup((v) => !v); }}>Group info</button>}
               <p className="px-3 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted">Disappearing messages</p>
               {([["Off", 0], ["24 hours", 86400], ["7 days", 604800], ["90 days", 7776000]] as const).map(([label, secs]) => (
@@ -419,22 +405,24 @@ export function ChatThread({ connectionId, chat, onClose, onMinimize, onSent, bo
               {!chat.isGroup && <>
                 <button role="menuitem" className={`${menuItem} text-danger`} onClick={() => chatAction(() => api.blockWhatsAppChat(connectionId, chat.chatId, true), "Could not block this contact.", "Contact blocked")}>Block contact</button>
                 <button role="menuitem" className={menuItem} onClick={() => chatAction(() => api.blockWhatsAppChat(connectionId, chat.chatId, false), "Could not unblock this contact.", "Contact unblocked")}>Unblock contact</button></>}
-            </div>
-          </>)}
+            </Popup>
+          )}
         </span>
         {onMinimize && <button type="button" onClick={onMinimize} aria-label="Minimise" title="Minimise" className={hdrBtn}>–</button>}
         <button type="button" onClick={onClose} aria-label="Close chat" title="Close" className={hdrBtn}>✕</button>
       </div>
       {showGroup && chat.isGroup && <GroupInfoPanel connectionId={connectionId} chat={chat} onClose={() => setShowGroup(false)} />}
       {search !== null && <div className="shrink-0 bg-[var(--wa-header)] px-3 pb-2"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search in this chat…" aria-label="Search in this chat" className="field-in-pill w-full rounded-full bg-[var(--wa-input)] px-4 py-2 text-sm text-[var(--wa-text)] placeholder:text-[var(--wa-meta)]" autoFocus /></div>}
-      <div ref={scrollRef} className={`wa-wall ${embedded ? "min-h-0 flex-1" : bodyHeightClass} overflow-y-auto px-3 py-2`}>
+      <div className={`relative flex min-h-0 flex-col ${embedded ? "flex-1" : ""}`}>
+      <div ref={scrollRef} onScroll={onScroll} className={`wa-wall ${embedded ? "min-h-0 flex-1" : bodyHeightClass} overflow-y-auto overflow-x-hidden px-3 py-2`}>
         {!visible ? <p className="text-sm text-[var(--wa-meta)]">Loading…</p>
           : visible.length === 0 ? <p className="text-sm text-[var(--wa-meta)]">{query ? "No messages match." : "No messages yet."}</p>
           : visible.map((m, i) => (
             <div key={m.messageId} className={`flex flex-col ${i > 0 && visible[i - 1].fromMe !== m.fromMe ? "mt-2" : "mt-px"}`}>
               {(i === 0 || !sameDay(visible[i - 1].timestamp, m.timestamp)) && <DayDivider iso={m.timestamp} />}
               <MessageBubble m={m} chat={chat} connectionId={connectionId} onMediaLoaded={keepAtBottom}
-                onReply={() => setReplyingTo(m)}
+                onReply={() => { setReplyingTo(m); setEditing(null); inputRef.current?.focus(); }}
+                onShowQuoted={() => { if (m.quotedMessageId) showMessage(scrollRef.current, m.quotedMessageId); }}
                 onReact={(emoji) => void run(() => api.reactToWhatsAppMessage(connectionId, m.messageId, emoji), "Could not react to the message.")}
                 onForward={() => setForwarding(m)}
                 onEdit={() => { setEditing(m); setReplyingTo(null); setText(m.text); }}
@@ -443,6 +431,8 @@ export function ChatThread({ connectionId, chat, onClose, onMinimize, onSent, bo
                 onTranslate={() => void translate(m)} translation={translations[m.messageId]} />
             </div>
           ))}
+      </div>
+      {away && <JumpToLatest unseen={unseen} onClick={toBottom} />}
       </div>
       {(replyingTo || editing || file) && (
         <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--wa-header)] px-3 py-2 text-xs">
@@ -456,7 +446,7 @@ export function ChatThread({ connectionId, chat, onClose, onMinimize, onSent, bo
         <input ref={fileInput} type="file" className="sr-only" aria-label="Attach a file" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setEditing(null); } e.target.value = ""; }} />
         <div className="flex min-w-0 flex-1 items-center rounded-3xl bg-[var(--wa-input)] px-1.5">
           <EmojiButton plain disabled={busy} onPick={(e) => onType(text + e)} />
-          <input value={text} onChange={(e) => onType(e.target.value)} onBlur={stopTyping} onPaste={(e) => { const f = e.clipboardData.files?.[0]; if (f) { e.preventDefault(); pickFile(f); } }} onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
+          <input ref={inputRef} value={text} onChange={(e) => onType(e.target.value)} onBlur={stopTyping} onPaste={(e) => { const f = e.clipboardData.files?.[0]; if (f) { e.preventDefault(); pickFile(f); } }} onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
             placeholder={file ? "Add a caption…" : editing ? "Edit your message…" : "Type a message"} className="field-in-pill min-w-0 flex-1 bg-transparent px-1 py-2.5 text-[14px] text-[var(--wa-text)] placeholder:text-[var(--wa-meta)]" />
           <button type="button" onClick={() => fileInput.current?.click()} disabled={busy || editing !== null} aria-label="Attach a photo, video, voice note or file" title="Attach" className="rounded-full p-2 text-[var(--wa-meta)] hover:text-[var(--wa-text)] disabled:opacity-50">
             <svg aria-hidden viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg>
