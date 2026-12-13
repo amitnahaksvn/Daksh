@@ -192,7 +192,9 @@ public static class TelegramFeaturesModule
 
     private static async Task<IResult> SearchAsync(string connectionId, string q, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
-        if (await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        var connection = await TelegramIntegrationModule.OwnedAsync(db, connectionId, who.UserId, ct);
+        if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<TelegramSearchHit>());
         q = (q ?? "").Trim();
         if (q.Length < 2) return Results.Ok(Array.Empty<TelegramSearchHit>());
         var filter = Builders<TelegramMessage>.Filter.And(

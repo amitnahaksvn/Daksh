@@ -22,6 +22,8 @@ type Entry = {
   passwordRequired: boolean;
   passwordResolver?: (password: string) => void;
   error?: string;
+  /** The catch-up timer of a connected session. */
+  syncTimer?: NodeJS.Timeout;
 };
 
 const SESSION_KEY = "telegramSession";
@@ -64,7 +66,7 @@ async function loadSession(db: Db, connectionId: string): Promise<string | undef
 }
 
 function newClient(session: string): TelegramClient {
-  const client = new TelegramClient(new StringSession(session), config.apiId, config.apiHash, { connectionRetries: 5, useWSS: false });
+  const client = new TelegramClient(new StringSession(session), config.apiId, config.apiHash, { connectionRetries: Infinity, useWSS: false });
   client.setLogLevel("none" as never);
   return client;
 }
@@ -187,6 +189,44 @@ async function backfill(db: Db, connectionId: string, client: TelegramClient): P
   }
 }
 
+const SYNC_EVERY_MS = 2 * 60 * 1000;
+/** A missed message this fresh is still treated as live (alert, rules, reply); an older one is stored quietly. */
+const STILL_LIVE_MS = 5 * 60 * 1000;
+
+/** Telegram can stop pushing updates on a connection that still looks healthy (after a reconnect, for instance),
+ *  and never resends them. This asks for the recent chats and stores whatever the live handler missed. */
+async function catchUp(db: Db, connectionId: string, client: TelegramClient, seen: Map<string, number>): Promise<void> {
+  if (!client.connected) await client.connect();
+  const stored = db.collection("telegramMessages");
+  for (const dialog of await client.getDialogs({ limit: 30 })) {
+    const chatId = String(dialog.id);
+    const topId = dialog.message?.id;
+    if (!dialog.entity || !topId || seen.get(chatId) === topId) continue;
+    try {
+      for (const m of [...(await client.getMessages(dialog.entity, { limit: 15 }))].reverse()) {
+        if (await stored.findOne({ ConnectionId: connectionId, ChatId: chatId, MessageId: String(m.id) }, { projection: { _id: 1 } })) continue;
+        await reportMessage(db, connectionId, m, Date.now() - m.date * 1000 > STILL_LIVE_MS);
+      }
+      seen.set(chatId, topId);
+    } catch (err) {
+      console.warn(`Telegram catch-up skipped a chat for ${connectionId}: ${(err as Error).message}`);
+    }
+  }
+}
+
+function startCatchUp(db: Db, connectionId: string, entry: Entry, client: TelegramClient): void {
+  const seen = new Map<string, number>();
+  let running = false;
+  clearInterval(entry.syncTimer);
+  entry.syncTimer = setInterval(() => {
+    if (running) return;
+    running = true;
+    void catchUp(db, connectionId, client, seen)
+      .catch((err) => console.warn(`Telegram catch-up failed for ${connectionId}: ${(err as Error).message}`))
+      .finally(() => { running = false; });
+  }, SYNC_EVERY_MS);
+}
+
 async function onConnected(db: Db, connectionId: string, entry: Entry, client: TelegramClient): Promise<void> {
   const me = (await client.getMe()) as Api.User;
   entry.status = "Connected";
@@ -199,6 +239,7 @@ async function onConnected(db: Db, connectionId: string, entry: Entry, client: T
   const account = me.username ? `@${me.username}` : [me.firstName, me.lastName].filter(Boolean).join(" ") || me.phone || "Telegram";
   await reportEvent({ connectionId, eventType: "Status", status: "Connected", accountIdentifier: account, selfChatId: String(me.id) });
   void backfill(db, connectionId, client);
+  startCatchUp(db, connectionId, entry, client);
 }
 
 /** Starts a fresh QR sign-in (or resumes a stored session when there is one). */
@@ -284,6 +325,7 @@ export async function reconnect(db: Db, connectionId: string): Promise<void> {
 
 async function teardown(connectionId: string, logOut: boolean): Promise<void> {
   const entry = sessions.get(connectionId);
+  clearInterval(entry?.syncTimer);
   if (entry?.client) {
     try {
       if (logOut) await entry.client.invoke(new Api.auth.LogOut());

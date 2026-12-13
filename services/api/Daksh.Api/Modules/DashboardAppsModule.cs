@@ -43,7 +43,7 @@ public static class DashboardAppsModule
     private static async Task<IResult> GetActivityAsync(IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         var connections = await db.GetCollection<IntegrationConnection>("integrationConnections")
-            .Find(c => c.UserId == who.UserId && c.IntegrationKey == "whatsapp").ToListAsync(ct);
+            .Find(c => c.UserId == who.UserId && c.IntegrationKey == "whatsapp" && c.Status != ConnectionStatus.Disconnected).ToListAsync(ct);
         if (connections.Count == 0) return Results.Ok(Array.Empty<ActivityItemDto>());
 
         var catalog = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == "whatsapp").FirstOrDefaultAsync(ct);
@@ -94,7 +94,7 @@ public static class DashboardAppsModule
 
         // WhatsApp is the only integration with a message feed today; fetch each connection's unread count
         // and latest message in one grouped aggregation rather than a query per card.
-        var whatsAppConnectionIds = connections.Where(c => c.IntegrationKey == "whatsapp").Select(c => c.Id).ToList();
+        var whatsAppConnectionIds = connections.Where(c => c.IntegrationKey == "whatsapp" && c.Status != ConnectionStatus.Disconnected).Select(c => c.Id).ToList();
         var latestByConnection = new Dictionary<string, WhatsAppMessage>();
         var unreadByConnection = new Dictionary<string, int>();
         if (whatsAppConnectionIds.Count > 0)

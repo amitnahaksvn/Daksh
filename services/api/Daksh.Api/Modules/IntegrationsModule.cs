@@ -313,6 +313,12 @@ public static class IntegrationsModule
                 Builders<WhatsAppMessage>.IndexKeys.Ascending(m => m.ConnectionId).Descending(m => m.Timestamp),
                 new CreateIndexOptions { Name = "ix_whatsappMessages_connection_timestamp" }),
             cancellationToken: ct);
+        // Opening one chat reads only that chat's messages.
+        await messages.Indexes.CreateOneAsync(
+            new CreateIndexModel<WhatsAppMessage>(
+                Builders<WhatsAppMessage>.IndexKeys.Ascending(m => m.ConnectionId).Ascending(m => m.ChatId).Descending(m => m.Timestamp),
+                new CreateIndexOptions { Name = "ix_whatsappMessages_connection_chat_timestamp" }),
+            cancellationToken: ct);
 
         await SeedCatalogAsync(catalog, ct);
     }
@@ -1392,14 +1398,34 @@ public static class IntegrationsModule
         ?? selfChosen.GetValueOrDefault(chatId)
         ?? (WhatsAppChat.IsGroup(chatId) ? null : messages.FirstOrDefault(m => !m.FromMe && !string.IsNullOrWhiteSpace(m.ChatName)).ChatName);
 
+    internal sealed record WhatsAppChatSummary(string ChatId, WhatsAppMessage Latest, int Unread, string? IncomingName);
+
+    /// <summary>One row per chat, worked out inside the database. Loading every stored message to build the chat list
+    /// took longer with every message and held up everything else the API was doing.</summary>
+    internal static async Task<List<WhatsAppChatSummary>> SummariseWhatsAppChatsAsync(IMongoDatabase db, string connectionId, DateTime lastViewedAt, CancellationToken ct)
+    {
+        var messages = db.GetCollection<WhatsAppMessage>("whatsappMessages");
+        var rows = await messages.Aggregate()
+            .Match(m => m.ConnectionId == connectionId && !m.Hidden)
+            .SortByDescending(m => m.Timestamp)
+            .Group(m => m.ChatId, g => new { ChatId = g.Key, Latest = g.First(), Unread = g.Sum(m => !m.FromMe && m.Timestamp > lastViewedAt ? 1 : 0) })
+            .ToListAsync(ct);
+        var names = (await messages.Aggregate()
+            .Match(m => m.ConnectionId == connectionId && !m.Hidden && !m.FromMe && m.ChatName != null && m.ChatName != "")
+            .SortByDescending(m => m.Timestamp)
+            .Group(m => m.ChatId, g => new { ChatId = g.Key, Name = g.First().ChatName })
+            .ToListAsync(ct)).ToDictionary(x => x.ChatId, x => x.Name);
+        return rows.Select(r => new WhatsAppChatSummary(r.ChatId, r.Latest, r.Unread, names.GetValueOrDefault(r.ChatId))).ToList();
+    }
+
     private static async Task<IResult> GetWhatsAppChatsAsync(string connectionId, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
         var connection = await OwnedConnectionAsync(db, connectionId, who.UserId, ct);
         if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<WhatsAppChatDto>());
 
         var lastViewedAt = connection.LastViewedAt ?? DateTime.MinValue;
-        var all = await db.GetCollection<WhatsAppMessage>("whatsappMessages")
-            .Find(m => m.ConnectionId == connectionId && !m.Hidden).SortByDescending(m => m.Timestamp).ToListAsync(ct);
+        var summaries = await SummariseWhatsAppChatsAsync(db, connectionId, lastViewedAt, ct);
 
         // The name you saved in your phone beats the name the person chose for themselves, which beats the name on one of their
         // messages. A person can be known by a phone id or a linked-device (@lid) id, so every id on a contact record points at the
@@ -1415,17 +1441,15 @@ public static class IntegrationsModule
         }
         var prefs = (await db.GetCollection<WhatsAppChatPref>("whatsappChatPrefs").Find(p => p.ConnectionId == connectionId).ToListAsync(ct)).ToDictionary(p => p.ChatId);
 
-        var chats = all
-            .GroupBy(m => m.ChatId)
+        var chats = summaries
             .Select(g =>
             {
-                var latest = g.First(); // the group's messages are already sorted newest-first
-                var unread = g.Count(m => !m.FromMe && m.Timestamp > lastViewedAt);
+                var latest = g.Latest;
                 // An outgoing message's pushName is *our own* name, and a group message's is the sender's, so
                 // only a 1:1 chat's incoming messages are a trustworthy last resort for the other person's name.
-                var name = PickChatName(g.Key, saved, selfChosen, g.Select(m => (m.FromMe, m.ChatName)));
-                prefs.TryGetValue(g.Key, out var pref);
-                return new WhatsAppChatDto(g.Key, name, WhatsAppChat.IsGroup(g.Key), latest.Text, latest.Timestamp, unread,
+                var name = PickChatName(g.ChatId, saved, selfChosen, [(false, g.IncomingName)]);
+                prefs.TryGetValue(g.ChatId, out var pref);
+                return new WhatsAppChatDto(g.ChatId, name, WhatsAppChat.IsGroup(g.ChatId), latest.Text, latest.Timestamp, g.Unread,
                     pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil,
                     latest.FromMe && !latest.Deleted ? latest.Status : null); // ticks belong to our own last message only
             })
@@ -1439,6 +1463,7 @@ public static class IntegrationsModule
     {
         var connection = await OwnedConnectionAsync(db, connectionId, who.UserId, ct);
         if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<WhatsAppMessageDto>());
 
         var messages = await db.GetCollection<WhatsAppMessage>("whatsappMessages")
             .Find(m => m.ConnectionId == connectionId && m.ChatId == chatId && !m.Hidden)
@@ -1455,7 +1480,8 @@ public static class IntegrationsModule
 
     private static async Task<IResult> GetWhatsAppMediaAsync(string connectionId, string messageId, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
-        if (await OwnedConnectionAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        var connection = await OwnedConnectionAsync(db, connectionId, who.UserId, ct);
+        if (connection is null || connection.Status == ConnectionStatus.Disconnected) return Results.NotFound();
         var doc = await db.GetCollection<MongoDB.Bson.BsonDocument>("whatsappMedia")
             .Find(Builders<MongoDB.Bson.BsonDocument>.Filter.And(
                 Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("connectionId", connectionId),

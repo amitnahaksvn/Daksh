@@ -12,7 +12,7 @@ import { useHiddenChatConnections } from "@/lib/chatVisibility";
 import { getIntegrationsHub } from "@/lib/signalr";
 
 type Channel = "whatsapp" | "telegram";
-type Account = { channel: Channel; connectionId: string; name: string; chats: WhatsAppChat[] | TelegramChat[]; status: string; error: string | null };
+type Account = { channel: Channel; connectionId: string; name: string; chats: WhatsAppChat[] | TelegramChat[]; status: string; error: string | null; loading: boolean };
 type Row = { channel: Channel; connectionId: string; chatId: string; name: string; isGroup: boolean; isChannel?: boolean; preview: string; at: string; unread: number; status?: number | null; pinned?: boolean; muted?: boolean };
 
 const LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", telegram: "Telegram" };
@@ -74,25 +74,53 @@ export function ChatDock() {
 
   // The last accounts we successfully saw. A failed or in-between refresh must never make the panel vanish.
   const accountsRef = useRef<Account[]>([]);
+  const running = useRef(false);
+  const again = useRef(false);
   const refresh = useCallback(async () => {
-    const load = async (channel: Channel): Promise<Account[]> => {
-      const previous = accountsRef.current.filter((a) => a.channel === channel);
+    // One refresh at a time: on a slow connection, overlapping requests only slow each other down.
+    if (running.current) {
+      again.current = true;
+      return;
+    }
+    running.current = true;
+    const show = (next: Account[]) => {
+      accountsRef.current = next;
+      setAccounts(next);
+    };
+    // Each service, and each account, appears as soon as it answers, so one slow chat list does not hold back the rest.
+    const load = async (channel: Channel) => {
       const connections = await api.appConnections(channel).catch(() => null);
-      if (!connections) return previous; // transient failure: keep what we had
+      if (!connections) return; // transient failure: keep what we had
       // Any existing connection stays in the panel, so a problem is visible where the chats are. Chats are only fetched
-      // while the connection is up; otherwise the last known ones stay (dimmed) next to the problem.
-      return Promise.all(connections.map(async (c) => {
-        const fallback = previous.find((a) => a.connectionId === c.connectionId)?.chats ?? [];
+      // while the connection is up. A disconnected account shows none; after an error the last known ones stay (dimmed).
+      const listed = connections.map((c) => {
+        const before = accountsRef.current.find((a) => a.connectionId === c.connectionId);
+        const chats = c.status === "Disconnected" ? [] : (before?.chats ?? []);
         const up = c.status === "Connected" || c.status === "Connecting";
-        const chats = !up ? fallback : channel === "whatsapp"
-          ? await api.whatsAppChats(c.connectionId).catch(() => fallback)
-          : await api.telegramChats(c.connectionId).catch(() => fallback);
-        return { channel, connectionId: c.connectionId, name: accountName(channel, c.accountIdentifier), chats, status: c.status, error: c.lastError } as Account;
+        return { channel, connectionId: c.connectionId, name: accountName(channel, c.accountIdentifier), chats, loading: up && (before?.loading ?? true), status: c.status, error: c.lastError } as Account;
+      });
+      const merge = () => {
+        const others = accountsRef.current.filter((a) => a.channel !== channel);
+        show(channel === "whatsapp" ? [...listed, ...others] : [...others, ...listed]);
+      };
+      merge();
+      await Promise.all(listed.map(async (account, index) => {
+        if (account.status !== "Connected" && account.status !== "Connecting") return;
+        const chats = channel === "whatsapp"
+          ? await api.whatsAppChats(account.connectionId).catch(() => account.chats)
+          : await api.telegramChats(account.connectionId).catch(() => account.chats);
+        listed[index] = { ...account, chats, loading: false } as Account;
+        merge();
       }));
     };
-    const next = (await Promise.all([load("whatsapp"), load("telegram")])).flat();
-    accountsRef.current = next;
-    setAccounts(next);
+    try {
+      do {
+        again.current = false;
+        await Promise.all([load("whatsapp"), load("telegram")]);
+      } while (again.current);
+    } finally {
+      running.current = false;
+    }
   }, []);
 
   useEffect(() => {
@@ -158,7 +186,7 @@ export function ChatDock() {
           ? (account.chats as WhatsAppChat[]).filter((c) => !c.archived).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: chatDisplayName(c), isGroup: c.isGroup, preview: c.lastMessagePreview, at: c.lastMessageAt, unread: c.unreadCount, status: c.lastMessageStatus, pinned: c.pinned, muted: Boolean(c.mutedUntil && new Date(c.mutedUntil).getTime() > Date.now()) }))
           : (account.chats as TelegramChat[]).map((c) => ({ channel, connectionId: account.connectionId, chatId: c.chatId, name: c.name, isGroup: c.isGroup, isChannel: c.isChannel, preview: c.lastMessagePreview ?? "", at: c.lastMessageAt ?? "", unread: c.unreadCount, status: c.lastMessageStatus }));
         const filtered = q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)) : rows;
-        return { channel, label, connectionId: account.connectionId, rows: filtered, unread: rows.reduce((n, r) => n + r.unread, 0), status: account.status, error: account.error };
+        return { channel, label, connectionId: account.connectionId, loading: account.loading, rows: filtered, unread: rows.reduce((n, r) => n + r.unread, 0), status: account.status, error: account.error };
       });
   }, [accounts, hidden, query]);
 
@@ -202,7 +230,7 @@ export function ChatDock() {
     >
       {windows.map((w) => {
         const group = groups.find((g) => g.connectionId === w.connectionId);
-        if (!group) return null;
+        if (!group || group.status === "Disconnected") return null;
         const chats = accounts.find((a) => a.connectionId === w.connectionId)?.chats;
         const wa = w.channel === "whatsapp" ? (chats as WhatsAppChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
         const tg = w.channel === "telegram" ? (chats as TelegramChat[] | undefined)?.find((c) => c.chatId === w.chatId) : undefined;
@@ -315,7 +343,7 @@ export function ChatDock() {
                     </div>
                   )}
                   {open && (g.rows.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-muted">{query ? "No matches." : g.status === "Connected" ? "No chats yet." : "No chats to show."}</p>
+                    <p className="px-3 py-2 text-xs text-muted">{g.loading ? "Loading chats…" : query ? "No matches." : g.status === "Connected" ? "No chats yet." : "No chats to show."}</p>
                   ) : (
                     <ul className={g.status === "Connected" ? "" : "opacity-60"}>
                       {g.rows.map((r) => (

@@ -202,6 +202,9 @@ public static class TelegramIntegrationModule
         await messages.Indexes.CreateOneAsync(new CreateIndexModel<TelegramMessage>(
             Builders<TelegramMessage>.IndexKeys.Ascending(m => m.ConnectionId).Descending(m => m.Timestamp),
             new CreateIndexOptions { Name = "ix_telegramMessages_connection_timestamp" }), cancellationToken: ct);
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<TelegramMessage>(
+            Builders<TelegramMessage>.IndexKeys.Ascending(m => m.ConnectionId).Ascending(m => m.ChatId).Descending(m => m.Timestamp),
+            new CreateIndexOptions { Name = "ix_telegramMessages_connection_chat_timestamp" }), cancellationToken: ct);
         await db.GetCollection<IntegrationCatalogEntry>("integrations").UpdateOneAsync(c => c.IntegrationKey == IntegrationKey,
             Builders<IntegrationCatalogEntry>.Update.Set(c => c.IsEnabled, true), cancellationToken: ct);
     }
@@ -262,18 +265,26 @@ public static class TelegramIntegrationModule
     {
         var connection = await OwnedAsync(db, connectionId, who.UserId, ct);
         if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<TelegramChatDto>());
         var messages = db.GetCollection<TelegramMessage>("telegramMessages");
-        // Channels are read separately so that a busy one cannot push the person's own chats out of the list.
-        var recent = await messages.Find(m => m.ConnectionId == connectionId && !m.Hidden && m.IsChannel != true).SortByDescending(m => m.Timestamp).Limit(1500).ToListAsync(ct);
-        recent.AddRange(await messages.Find(m => m.ConnectionId == connectionId && !m.Hidden && m.IsChannel == true).SortByDescending(m => m.Timestamp).Limit(1500).ToListAsync(ct));
         var prefs = (await db.GetCollection<WhatsAppChatPref>("telegramChatPrefs").Find(p => p.ConnectionId == connectionId).ToListAsync(ct)).ToDictionary(p => p.ChatId);
         var lastViewed = connection.LastViewedAt ?? DateTime.MinValue;
-        var chats = recent.GroupBy(m => m.ChatId).Select(g =>
+        var rows = await messages.Aggregate()
+            .Match(m => m.ConnectionId == connectionId && !m.Hidden)
+            .SortByDescending(m => m.Timestamp)
+            .Group(m => m.ChatId, g => new { ChatId = g.Key, Latest = g.First(), Unread = g.Sum(m => !m.FromMe && m.Timestamp > lastViewed ? 1 : 0) })
+            .ToListAsync(ct);
+        var names = (await messages.Aggregate()
+            .Match(m => m.ConnectionId == connectionId && !m.Hidden && m.ChatName != null && m.ChatName != "")
+            .SortByDescending(m => m.Timestamp)
+            .Group(m => m.ChatId, g => new { ChatId = g.Key, Name = g.First().ChatName })
+            .ToListAsync(ct)).ToDictionary(x => x.ChatId, x => x.Name);
+        var chats = rows.Select(g =>
         {
-            var last = g.First();
-            var name = g.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.ChatName))?.ChatName ?? g.Key;
-            prefs.TryGetValue(g.Key, out var pref);
-            return new TelegramChatDto(g.Key, name, last.IsGroup, last.Text, last.Timestamp, g.Count(m => !m.FromMe && m.Timestamp > lastViewed), pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil, last.FromMe && !last.Deleted ? last.Status : null, last.IsChannel);
+            var last = g.Latest;
+            var name = names.GetValueOrDefault(g.ChatId) ?? g.ChatId;
+            prefs.TryGetValue(g.ChatId, out var pref);
+            return new TelegramChatDto(g.ChatId, name, last.IsGroup, last.Text, last.Timestamp, g.Unread, pref?.Pinned ?? false, pref?.Archived ?? false, pref?.MutedUntil, last.FromMe && !last.Deleted ? last.Status : null, last.IsChannel);
         }).OrderByDescending(c => c.Pinned).ThenByDescending(c => c.LastMessageAt).ToList();
         return Results.Ok(chats);
     }
@@ -282,6 +293,7 @@ public static class TelegramIntegrationModule
     {
         var connection = await OwnedAsync(db, connectionId, who.UserId, ct);
         if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<TelegramMessageDto>());
         var page = await db.GetCollection<TelegramMessage>("telegramMessages")
             .Find(m => m.ConnectionId == connectionId && m.ChatId == chatId && !m.Hidden).SortByDescending(m => m.Timestamp).Limit(Math.Clamp(limit ?? 200, 1, 1000)).ToListAsync(ct);
         page.Reverse();
@@ -307,7 +319,9 @@ public static class TelegramIntegrationModule
 
     private static async Task<IResult> MediaAsync(string connectionId, string chatId, string messageId, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
-        if (await OwnedAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        var connection = await OwnedAsync(db, connectionId, who.UserId, ct);
+        if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.NotFound();
         var doc = await db.GetCollection<MongoDB.Bson.BsonDocument>("telegramMedia").Find(Builders<MongoDB.Bson.BsonDocument>.Filter.And(
             Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("connectionId", connectionId),
             Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("chatId", chatId),

@@ -80,14 +80,16 @@ public static class AssistantContextBuilder
         sb.AppendLine($"Now: {DateTime.UtcNow:ddd d MMM yyyy HH:mm} UTC.");
 
         var connections = await db.GetCollection<IntegrationConnection>("integrationConnections").Find(c => c.UserId == userId).ToListAsync(ct);
+        // A disconnected account's messages are hidden from the person, so the assistant does not read them either.
+        var linked = connections.Where(c => c.Status != ConnectionStatus.Disconnected).ToList();
         var apps = connections.GroupBy(c => c.IntegrationKey).Select(g => $"{g.Key} ({string.Join("/", g.Select(c => c.Status).Distinct())})");
         sb.AppendLine("Connected apps: " + (connections.Count == 0 ? "none" : string.Join(", ", apps)) + ".");
 
         // Chats (WhatsApp and Telegram), each with a readable name.
         var chats = new List<ChatInfo>();
-        foreach (var c in connections.Where(c => c.IntegrationKey == "whatsapp"))
+        foreach (var c in linked.Where(c => c.IntegrationKey == "whatsapp"))
             chats.AddRange(await WhatsAppChatsAsync(db, c, ct));
-        foreach (var c in connections.Where(c => c.IntegrationKey == "telegram"))
+        foreach (var c in linked.Where(c => c.IntegrationKey == "telegram"))
             chats.AddRange(await TelegramChatsAsync(db, c, ct));
         chats = chats.OrderByDescending(c => c.LastAt).ToList();
 
@@ -134,8 +136,8 @@ public static class AssistantContextBuilder
         var chatSearch = words.Where(w => !AssistantIntent.MailWords.Contains(w)).ToList();
         if (chatSearch.Count > 0 && (intent.Messages || overview || !intent.AnyApp || intent.Names.Count > 0 || AssistantIntent.IsSubstantive(question)))
         {
-            var waIds = connections.Where(c => c.IntegrationKey == "whatsapp").Select(c => c.Id).ToList();
-            var tgIds = connections.Where(c => c.IntegrationKey == "telegram").Select(c => c.Id).ToList();
+            var waIds = linked.Where(c => c.IntegrationKey == "whatsapp").Select(c => c.Id).ToList();
+            var tgIds = linked.Where(c => c.IntegrationKey == "telegram").Select(c => c.Id).ToList();
             var older = new List<(DateTime At, string Source, string Chat, string Who, string Text)>();
             if (waIds.Count > 0)
             {

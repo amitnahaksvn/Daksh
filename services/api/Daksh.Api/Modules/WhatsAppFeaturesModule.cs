@@ -192,7 +192,9 @@ public static class WhatsAppFeaturesModule
     /// <summary>Finds messages containing the text, newest first, across every chat of this connection.</summary>
     private static async Task<IResult> SearchAsync(string connectionId, string q, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
     {
-        if (await IntegrationsModule.OwnedConnectionAsync(db, connectionId, who.UserId, ct) is null) return Results.NotFound();
+        var connection = await IntegrationsModule.OwnedConnectionAsync(db, connectionId, who.UserId, ct);
+        if (connection is null) return Results.NotFound();
+        if (connection.Status == ConnectionStatus.Disconnected) return Results.Ok(Array.Empty<WhatsAppSearchHit>());
         q = (q ?? "").Trim();
         if (q.Length < 2) return Results.Ok(Array.Empty<WhatsAppSearchHit>());
         var filter = Builders<WhatsAppMessage>.Filter.And(
