@@ -36,6 +36,7 @@ builder.Services.AddShopping(builder.Configuration);
 builder.Services.AddTelegramIntegration(builder.Configuration);
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<WhatsAppReminderService>();
+if (builder.Configuration.GetValue("Reminders:Worker", true)) builder.Services.AddHostedService<ReminderDeliveryWorker>();
 // Tests switch the background runner off (Connectors:Worker=false) so it cannot race with the automations they seed.
 if (builder.Configuration.GetValue("Connectors:Worker", true)) builder.Services.AddHostedService<ConnectorAutomationWorker>();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>();

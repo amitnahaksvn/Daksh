@@ -13,7 +13,7 @@ export function timeAgo(iso: string): string {
 export function NotificationItem({ n, onClick }: { n: AppNotification; onClick?: () => void }) {
   return (
     <Link
-      href={`/apps/${n.integrationKey}`}
+      href={n.integrationKey === "reminders" ? "/reminders" : `/apps/${n.integrationKey}`}
       onClick={onClick}
       className="flex items-start gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-surface-2"
     >
