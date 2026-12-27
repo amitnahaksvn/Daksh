@@ -67,6 +67,7 @@ export function GmailWorkspace() {
 
       {connected && (
         <>
+          {feedback && feedback !== "connected" && <p role="alert" className="rounded-2xl bg-danger-bg p-3 text-sm text-danger">{callbackError(feedback)}</p>}
           <GmailMailbox showImages={settings?.showImages ?? false} onOpenSettings={() => setManageOpen(true)} initial={initial} />
           <Modal wide fixedHeight open={manageOpen} onClose={() => { setManageOpen(false); reload(); }}>
             <GmailManagePanel onChanged={reload} />

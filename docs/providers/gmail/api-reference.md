@@ -5,6 +5,11 @@ Base `/api/integrations/gmail`, user-authenticated unless noted. Errors are RFC 
 `gmail_reauth_required`, `feature_disabled`). Gmail's own 401 is returned as **409** `gmail_reauth_required` so the web app doesn't treat it as a Daksha session expiry.
 Most endpoints take `?accountId=` (default: default enabled account).
 
+`POST /connect?features=gmail_full` requests mail and basic settings together. See [OAuth grants](oauth-and-scopes.md).
+The callback reports `error=insufficient_scope` if any requested scope is missing. The inbox and individual messages
+require read permission. Other queries also require search permission. `POST /sync/run` can return `status: skipped`
+without changing the last successful sync time. Replies use the original message's Reply-To or From header.
+
 **Accounts** `POST /connect?features=` · `GET /callback` (anonymous) · `GET /accounts` · `PATCH /accounts/{id}` (nickname, enabled, isDefault) ·
 `POST /accounts/{id}/test` · `GET /accounts/{id}/permissions` · `POST /disconnect?accountId=` (reconnect = connect again).
 **Config** `GET|PUT /config`.

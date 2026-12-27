@@ -52,7 +52,13 @@ export function SecurityTab({ cfg, update, accountId }: { cfg: GmailConfig; upda
         })}
       </Section>
 
-      <Section title="Google permissions granted" hint="Daksha asks for the narrowest permission each feature needs, only when you turn that feature on.">
+      <Section title="Google permissions granted" hint="Approve individual permissions below or request full Gmail access. Choose the same address on Google to upgrade this account.">
+        {info && info.upgradeFeatures.some((u) => (u.feature === "full" || u.feature === "settings") && !u.granted) && (
+          <div className="mb-3 rounded-2xl border border-line p-3 text-sm">
+            <p>Full Gmail access includes drafts, labels, filters, settings and permanent deletion. Your Daksha permissions stay in effect.</p>
+            <button className={`${buttonClass} mt-2 px-4 py-2 text-xs`} onClick={() => upgrade("gmail_full")}>Request full Gmail access</button>
+          </div>
+        )}
         {!info ? <Loading label="Loading" /> : <ul className="space-y-1 text-sm">{info.scopes.map((s) => <li key={s.scope}><code className="text-xs">{s.scope.replace("https://www.googleapis.com/auth/", "")}</code> — {s.why}</li>)}</ul>}
         {info && info.upgradeFeatures.some((u) => !u.granted) && (
           <div className="mt-3 space-y-2">{info.upgradeFeatures.filter((u) => !u.granted).map((u) => (

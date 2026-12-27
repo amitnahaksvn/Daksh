@@ -225,6 +225,7 @@ export default function CalendarClient() {
           </section>
 
           <GmailConnectCard
+            calendar
             onConnected={load}
             title={usable.length === 0 ? "Connect a Google account" : "Connect another Google account"}
             description="Google will let you choose the account. Tick Calendar (and Gmail) when it asks: one sign-in covers both. Events from every connected account appear here."

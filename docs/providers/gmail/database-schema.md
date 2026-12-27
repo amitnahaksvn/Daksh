@@ -6,6 +6,7 @@ There are no SQL migrations: collections are created on first write and `EnsureG
 | Collection | Key | Purpose / notable indexes |
 |---|---|---|
 | `integrationConnections`, `integrationCredentials` | existing | One connection per Gmail account; tokens encrypted |
+| `gmailOAuthAttempts` | SHA-256 state hash | Owner, encrypted PKCE verifier, requested scopes, return page and 10-minute TTL. Consumed once, including on cancellation |
 | `gmailAccounts` | connectionId | nickname, default, enabled, granted scopes, workspace flag · `UserId` |
 | `gmailAccountConfigs` | connectionId | all settings above, `Version` |
 | `gmailSyncState` | accountId | history id, status, last success/failure, watch expiry, `SyncRequested` |

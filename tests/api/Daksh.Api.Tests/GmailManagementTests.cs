@@ -7,12 +7,25 @@ namespace Daksh.Api.Tests;
 public class GmailScopeAndPermissionTests
 {
     [Fact]
-    public void Base_connection_requests_read_send_and_calendar_only()
+    public void Basic_Gmail_connection_requests_only_read_and_send()
     {
         var scope = GmailScopes.ForFeatures(null);
-        Assert.Equal($"{GmailScopes.ReadOnly} {GmailScopes.Send} {GmailScopes.Calendar}", scope);
+        Assert.Equal($"{GmailScopes.ReadOnly} {GmailScopes.Send}", scope);
+        Assert.Contains(GmailScopes.Calendar, GmailScopes.ForFeatures("calendar"));
         Assert.DoesNotContain(GmailScopes.Modify, scope);
         Assert.DoesNotContain(GmailScopes.Full, scope);
+    }
+
+    [Fact]
+    public void Full_Gmail_requests_only_mail_and_basic_settings_and_covers_every_supported_Gmail_permission()
+    {
+        var scopes = GmailScopes.Parse(GmailScopes.ForFeatures("gmail_full"));
+        Assert.Equal(new[] { GmailScopes.Full, GmailScopes.SettingsBasic }, scopes);
+        Assert.All(GmailPermission.All.Select(GmailPermission.RequiredScope).OfType<string>(),
+            required => Assert.True(GmailScopes.Satisfies(scopes, required), required));
+        Assert.False(GmailScopes.Satisfies([GmailScopes.Full], GmailScopes.SettingsBasic));
+        Assert.False(GmailScopes.Satisfies(scopes, GmailScopes.Calendar));
+        Assert.False(GmailScopes.Satisfies(scopes, "https://www.googleapis.com/auth/gmail.settings.sharing"));
     }
 
     [Fact]

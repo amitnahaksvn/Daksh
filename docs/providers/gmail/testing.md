@@ -1,10 +1,36 @@
 # Testing
 
-- Backend: `dotnet test tests/api/Daksh.Api.Tests --filter "FullyQualifiedName~Gmail"` — 108 tests, no network, no real inbox: scopes/profiles, config validation, classifier,
-  deadline extraction, prompt-injection, rules engine (AND/OR/NOT, priority, stop), search builder (including operator-injection), attachment safety, reply policy, message parsing and threading headers, status mapping,
-  follow-up planner, sync exclusions, backoff, quiet hours.
-- Frontend: `npm run test` in `apps/web` — 25 tests including 11 for the control centre: loading real values, save/discard, version conflict, validation errors, account switching,
-  permission profile + overrides, scope-upgrade prompt, destructive-rule restriction, disconnect confirmation.
-- Other API tests (`AssistantTests`, `PlatformTests`) need a MongoDB at `localhost:27017` and time out without one; that is unrelated to Gmail.
-- **Not covered by automated tests:** the HTTP endpoints against a mocked Gmail server, the sync engine/worker with mocked Gmail responses, OAuth callback, and the Pub/Sub endpoint with a real
-  Mongo. The Pub/Sub token check (401 bad / 204 good) and clean startup were smoke-tested manually; authenticated flows have not been run against Google.
+## Automated checks
+
+Use the same disposable MongoDB instance as the other API tests at `localhost:27017`
+(database `daksh-test`). Run from the repository root with dependencies installed.
+
+```bash
+dotnet test tests/api/Daksh.Api.Tests --filter "FullyQualifiedName~Gmail"
+(cd apps/web && npm test -- Gmail Calendar GoogleWorkspace)
+(cd apps/web && npm run typecheck)
+```
+
+`GmailOAuthFlowTests` hosts the API in process and handles Google requests in memory.
+It uses synthetic mail and two test identities. It checks consent cancellation, single-use state,
+PKCE, incomplete grants, encrypted token storage, refresh and per-user access. It also exercises
+drafts, sends, replies, forwarding, permission checks, skipped sync and disconnect.
+The browser tests cover the consent choice, popup origin and source, draft saving,
+threaded replies, forwarding and cancellation of permanent deletion.
+No Google credentials or real mailbox are needed.
+
+## Optional manual test
+
+After the [Google setup](google-cloud-setup.md), use only a dedicated
+test mailbox with fictional messages. This is separate from offline verification.
+
+1. Cancel consent once. Check that no account is newly connected. Repeat with full access if desired.
+2. In **Gmail settings → Accounts**, test the connection. Check the granted scopes in **Security**.
+3. Search for a fictional subject and open the message. Save a new draft addressed to the test mailbox.
+   Confirm it appears in Drafts without sending. Star and unstar a test message.
+4. Stop syncing and verify that **Sync now** is disabled. Deny reading in **Security**, save and reload.
+   Check that the inbox and message details are blocked. Restore permissions when done.
+5. Use **Accounts → Disconnect**. Confirm the account disappears. No permanent deletion is needed.
+
+These checks do not establish production verification, live Google consent, public push delivery, or
+the behavior of every rule and background job.

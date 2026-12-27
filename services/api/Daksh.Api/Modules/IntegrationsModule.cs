@@ -530,7 +530,7 @@ public static class IntegrationsModule
             await catalog.UpdateOneAsync(c => c.IntegrationKey == s.Key, update, new UpdateOptions { IsUpsert = true }, ct);
         }
 
-        // Gmail is live, and so is Google Calendar: it rides on the same Google sign-in (the Calendar permission is requested with Gmail's).
+        // Gmail and Calendar share the same Google sign-in. Calendar explicitly requests its additional scope.
         await catalog.UpdateManyAsync(c => c.IntegrationKey == "gmail" || c.IntegrationKey == "google-calendar",
             Builders<IntegrationCatalogEntry>.Update.Set(c => c.IsEnabled, true), cancellationToken: ct);
 

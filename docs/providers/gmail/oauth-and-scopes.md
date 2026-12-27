@@ -4,6 +4,16 @@
 - Tokens are stored encrypted (`ISecretProtector`) in `integrationCredentials`; the API never returns them and logs never contain them.
 - Access tokens refresh automatically (also on a 401). A rejected refresh marks the connection as errored and asks the user to reconnect.
 - A missing refresh token aborts the connection with `refresh_token_missing`.
+- Basic Gmail asks for read and send. Calendar requests `calendar.events` explicitly with `features=calendar`.
+  A Gmail-only connection never requests Calendar, Drive or Docs. Previously approved grants may still be returned by Google.
+- **Full Gmail access** uses `POST /connect?features=gmail_full` to request `https://mail.google.com/` and
+  `https://www.googleapis.com/auth/gmail.settings.basic`. The first covers Gmail messages, drafts, labels and
+  permanent deletion. [Filter creation](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.filters/create)
+  requires basic settings separately. An absent or incomplete grant returns `insufficient_scope` without replacing
+  the previous local connection. See [Google's scope reference](https://developers.google.com/workspace/gmail/api/auth/scopes).
+- The grant does not turn on automations or override Daksh permissions. In **Security**, allow specific actions as needed.
+  The Assisted profile blocks trash, filter changes and settings management by default. Permanent deletion also needs an
+  explicit override and confirmation. Full Gmail does not include Workspace administration or delegation.
 - Incremental authorization: `POST /connect?features=modify,compose,labels,settings,full` adds only the requested scopes
   (`include_granted_scopes=true`). Granted scopes are recorded per account from Google's token response.
 

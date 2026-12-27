@@ -17,7 +17,7 @@ namespace Daksh.Api.Modules;
 
 public sealed record GmailAuthorizationResponse(string AuthorizationUrl);
 public sealed record GmailMessageSummary(string Id, string ThreadId, string From, string Subject, string Snippet, DateTimeOffset? Date, bool IsUnread = false, bool IsStarred = false);
-public sealed record GmailMessage(string Id, string From, string To, string Subject, DateTimeOffset Date, string Body, string? Html = null);
+public sealed record GmailMessage(string Id, string From, string To, string Subject, DateTimeOffset Date, string Body, string? Html = null, string? ReplyTo = null);
 public sealed record GmailSettingsDto(string Signature, bool ShowImages, int DashboardCount, string DashboardQuery, bool ShowOnDashboard);
 public sealed record UpdateGmailSettingsRequest(string? Signature, bool? ShowImages, int? DashboardCount, string? DashboardQuery);
 
@@ -40,6 +40,7 @@ public sealed class GmailOAuthAttempt
     public required string UserId { get; set; }
     public required string ProtectedCodeVerifier { get; set; }
     public required string FrontendUrl { get; set; }
+    public string? RequestedScopes { get; set; }
     public DateTime CreatedAtUtc { get; set; }
     public DateTime ExpiresAtUtc { get; set; }
 }
@@ -56,7 +57,6 @@ public static partial class GmailIntegrationModule
 {
     private const string IntegrationKey = "gmail";
     private const string CredentialKey = "gmail-oauth-token";
-    private const string GmailScope = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public static IServiceCollection AddGmailIntegration(this IServiceCollection services)
@@ -137,7 +137,7 @@ public static partial class GmailIntegrationModule
             ["client_id"] = clientId,
             ["redirect_uri"] = redirectUri,
             ["response_type"] = "code",
-            ["scope"] = scope ?? GmailScope,
+            ["scope"] = scope ?? GmailScopes.ForFeatures(null),
             ["include_granted_scopes"] = "true",
             ["state"] = state,
             ["access_type"] = "offline",
@@ -165,18 +165,20 @@ public static partial class GmailIntegrationModule
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
         var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        var scopes = GmailScopes.ForFeatures(features);
         var now = DateTime.UtcNow;
         await db.GetCollection<GmailOAuthAttempt>("gmailOAuthAttempts").InsertOneAsync(new GmailOAuthAttempt
         {
             StateHash = HashState(state),
             UserId = who.UserId,
             ProtectedCodeVerifier = protector.Protect(verifier),
+            RequestedScopes = scopes,
             FrontendUrl = settings.FrontendUrl,
             CreatedAtUtc = now,
             ExpiresAtUtc = now.AddMinutes(10),
         }, cancellationToken: ct);
 
-        return Results.Ok(new GmailAuthorizationResponse(BuildAuthorizationUrl(settings.ClientId, settings.RedirectUri, state, challenge, GmailScopes.ForFeatures(features))));
+        return Results.Ok(new GmailAuthorizationResponse(BuildAuthorizationUrl(settings.ClientId, settings.RedirectUri, state, challenge, scopes)));
     }
 
     private static async Task<IResult> CompleteOAuthAsync(
@@ -242,6 +244,13 @@ public static partial class GmailIntegrationModule
 
         if (string.IsNullOrWhiteSpace(tokenResponse?.AccessToken) || string.IsNullOrWhiteSpace(tokenResponse.RefreshToken))
             return RedirectToFrontend(attempt.FrontendUrl, "error", "refresh_token_missing");
+
+        // Never replace working credentials with a partial grant or infer new grants
+        // from the legacy read/send fallback when Google omitted the scope field.
+        var granted = GmailScopes.Parse(tokenResponse.Scope);
+        if (string.IsNullOrWhiteSpace(tokenResponse.Scope) ||
+            GmailScopes.Parse(attempt.RequestedScopes).Any(required => !GmailScopes.Satisfies(granted, required)))
+            return RedirectToFrontend(attempt.FrontendUrl, "error", "insufficient_scope");
 
         GoogleProfile? profile;
         try
@@ -310,6 +319,8 @@ public static partial class GmailIntegrationModule
     {
         try
         {
+            var auth = await GmailGuard.AuthorizeAsync(db, userId, accountId, GmailPermission.Search, ct);
+            accountId = auth.Connection.Id;
             var path = QueryHelpers.AddQueryString("users/me/messages", new Dictionary<string, string?> { ["maxResults"] = Math.Clamp(max, 1, 15).ToString(), ["q"] = query });
             using var list = await GmailApiForAsync(userId, accountId, path, HttpMethod.Get, null, db, protector, config, clients, ct);
             var ids = list.RootElement.TryGetProperty("messages", out var items) ? items.EnumerateArray().Select(m => m.GetProperty("id").GetString() ?? "").Where(i => i.Length > 0).ToArray() : [];
@@ -336,7 +347,8 @@ public static partial class GmailIntegrationModule
     {
         try
         {
-            using var doc = await GmailApiForAsync(userId, accountId, $"users/me/messages/{Uri.EscapeDataString(messageId)}?format=full", HttpMethod.Get, null, db, protector, config, clients, ct);
+            var auth = await GmailGuard.AuthorizeAsync(db, userId, accountId, GmailPermission.Read, ct);
+            using var doc = await GmailApiForAsync(userId, auth.Connection.Id, $"users/me/messages/{Uri.EscapeDataString(messageId)}?format=full", HttpMethod.Get, null, db, protector, config, clients, ct);
             return GmailMessageParser.Parse(doc.RootElement).Text;
         }
         catch (Exception) { return null; }
@@ -364,7 +376,9 @@ public static partial class GmailIntegrationModule
 
         try
         {
-            using var list = await GmailApiAsync(who.UserId, path, HttpMethod.Get, null, db, protector, config, clients, ct);
+            var permission = query == "in:inbox" ? GmailPermission.Read : GmailPermission.Search;
+            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, null, permission, ct);
+            using var list = await GmailApiForAsync(who.UserId, auth.Connection.Id, path, HttpMethod.Get, null, db, protector, config, clients, ct);
             var items = list.RootElement.TryGetProperty("messages", out var messageItems)
                 ? messageItems.EnumerateArray().Select(m => new GoogleMessageListItem(
                     m.GetProperty("id").GetString() ?? "",
@@ -376,7 +390,7 @@ public static partial class GmailIntegrationModule
             {
                 try
                 {
-                    using var detail = await GmailApiAsync(who.UserId,
+                    using var detail = await GmailApiForAsync(who.UserId, auth.Connection.Id,
                         $"users/me/messages/{Uri.EscapeDataString(item.Id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date",
                         HttpMethod.Get, null, db, protector, config, clients, ct);
                     var root = detail.RootElement;
@@ -414,7 +428,7 @@ public static partial class GmailIntegrationModule
         }
         catch (GmailIntegrationException ex)
         {
-            return Results.Problem(statusCode: ex.StatusCode, title: ex.Message);
+            return GmailProblem(ex);
         }
         catch (HttpRequestException ex)
         {
@@ -436,7 +450,8 @@ public static partial class GmailIntegrationModule
         var logger = loggerFactory.CreateLogger("Daksh.Api.Gmail");
         try
         {
-            using var document = await GmailApiAsync(who.UserId,
+            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, null, GmailPermission.Read, ct);
+            using var document = await GmailApiForAsync(who.UserId, auth.Connection.Id,
                 $"users/me/messages/{Uri.EscapeDataString(messageId)}?format=raw",
                 HttpMethod.Get, null, db, protector, config, clients, ct);
             var raw = document.RootElement.GetProperty("raw").GetString();
@@ -452,11 +467,12 @@ public static partial class GmailIntegrationModule
                 mime.Subject ?? "",
                 mime.Date,
                 mime.TextBody ?? mime.HtmlBody ?? "",
-                mime.HtmlBody));
+                mime.HtmlBody,
+                mime.ReplyTo.Count > 0 ? mime.ReplyTo.ToString() : null));
         }
         catch (GmailIntegrationException ex)
         {
-            return Results.Problem(statusCode: ex.StatusCode, title: ex.Message);
+            return GmailProblem(ex);
         }
         catch (HttpRequestException ex)
         {
@@ -521,7 +537,7 @@ public static partial class GmailIntegrationModule
         }
         catch (GmailIntegrationException ex)
         {
-            return Results.Problem(statusCode: ex.StatusCode == 401 ? 409 : ex.StatusCode, title: ex.Message, extensions: new Dictionary<string, object?> { ["code"] = ex.Code, ["requiredScope"] = ex.RequiredScope });
+            return GmailProblem(ex);
         }
         catch (HttpRequestException ex)
         {
@@ -594,11 +610,6 @@ public static partial class GmailIntegrationModule
         return Results.Ok(new { status = ConnectionStatus.Disconnected.ToString() });
     }
 
-    private static Task<JsonDocument> GmailApiAsync(
-        string userId, string path, HttpMethod method, object? body,
-        IMongoDatabase db, ISecretProtector protector, IConfiguration config, IHttpClientFactory clients, CancellationToken ct) =>
-        GmailApiForAsync(userId, null, path, method, body, db, protector, config, clients, ct);
-
     /// <summary>Calls the Gmail API as <paramref name="userId"/>'s account <paramref name="connectionId"/> (default account when null).
     /// Refreshes the access token, retries 429/5xx with exponential backoff + jitter, and never throws Google's raw error body.</summary>
     internal static async Task<JsonDocument> GmailApiForAsync(
@@ -657,9 +668,6 @@ public static partial class GmailIntegrationModule
         }
         throw new GmailIntegrationException(401, "Gmail authorization expired. Reconnect your Gmail account.");
     }
-
-    private static Task<GmailUserContext> GetUserContextAsync(string userId, IMongoDatabase db, ISecretProtector protector, CancellationToken ct) =>
-        GetUserContextAsync(userId, null, db, protector, ct);
 
     private static async Task<GmailUserContext> GetUserContextAsync(
         string userId,

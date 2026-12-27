@@ -157,7 +157,7 @@ public static partial class GmailIntegrationModule
         g.MapPost("/messages/{id}/reply", (string id, string? accountId, ReplyRequest r, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
         {
             if (string.IsNullOrWhiteSpace(r.Body) || r.Body.Length > 100_000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["Enter a reply up to 100,000 characters."] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, r.Send ? GmailPermission.Reply : GmailPermission.CreateDrafts, ct);
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, r.Send ? GmailPermission.Reply : GmailPermission.CreateDrafts, ct, readsMessage: true);
             var original = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
             var body = AppendSignature(r.Body, auth.Config.Reply.Signature);
             if (!r.Send)
@@ -181,6 +181,7 @@ public static partial class GmailIntegrationModule
             if (string.IsNullOrWhiteSpace(r.To) || r.To.Length > 1000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter one or more recipients."] });
             try { MimeKit.InternetAddressList.Parse(r.To); } catch (MimeKit.ParseException) { return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter valid email addresses."] }); }
             var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Forward, ct);
+            if (r.IncludeAttachments) GmailGuard.Require(auth, GmailPermission.ReadAttachments);
             var m = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
             var note = string.IsNullOrWhiteSpace(r.Note) ? "" : r.Note.Trim() + "\n\n";
             var body = $"{note}---------- Forwarded message ----------\nFrom: {m.Header("From")}\nDate: {m.Date:R}\nSubject: {m.Header("Subject")}\nTo: {m.Header("To")}\n\n{m.Text}";
@@ -248,7 +249,7 @@ public static partial class GmailIntegrationModule
         }));
         g.MapPost("/threads/{id}/reply-draft", (string id, string? accountId, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
         {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct, readsMessage: true);
             var messages = await FetchThreadAsync(svc, who.UserId, auth.Connection.Id, id, ct);
             var last = messages.LastOrDefault(m => !m.Labels.Contains("SENT")) ?? messages.Last();
             var cls = GmailIntelligence.Classify(GmailMessageParser.ToInput(last), null, auth.Config.Ai.SummaryLength);
@@ -535,15 +536,17 @@ public static partial class GmailIntegrationModule
 
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>Maps Gmail/permission failures to safe responses. Gmail's own 401 becomes 409 so it can't be mistaken for a Daksha session expiry.</summary>
+    // A Google 401 is not a Daksh session expiry.
+    private static IResult GmailProblem(GmailIntegrationException ex) =>
+        Results.Problem(statusCode: ex.StatusCode == 401 ? 409 : ex.StatusCode, title: ex.Message,
+            extensions: new Dictionary<string, object?> { ["code"] = ex.StatusCode == 401 ? "gmail_reauth_required" : ex.Code, ["requiredScope"] = ex.RequiredScope });
+
     internal static async Task<IResult> Run(GmailServices svc, Func<Task<IResult>> body)
     {
         try { return await body(); }
         catch (GmailIntegrationException ex)
         {
-            var status = ex.StatusCode == 401 ? 409 : ex.StatusCode;
-            var code = ex.StatusCode == 401 ? "gmail_reauth_required" : ex.Code;
-            return Results.Problem(statusCode: status, title: ex.Message, extensions: new Dictionary<string, object?> { ["code"] = code, ["requiredScope"] = ex.RequiredScope });
+            return GmailProblem(ex);
         }
         catch (HttpRequestException ex)
         {

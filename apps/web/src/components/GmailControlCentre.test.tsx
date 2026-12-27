@@ -66,6 +66,7 @@ describe("GmailControlCentre", () => {
     await tab("Sync & inbox");
     const toggle = await screen.findByRole("switch", { name: "Synchronise this account" });
     expect(toggle).not.toBeChecked(); // the backend value, not a hard-coded default
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
 
     await userEvent.click(toggle);
     expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();

@@ -4,7 +4,7 @@
 - Adding or verifying forwarding addresses and changing auto-forwarding need the restricted `gmail.settings.sharing` scope, which Daksha doesn't request. Existing addresses are listed read-only.
 - IMAP/POP are read-only. Inbox type, themes, keyboard shortcuts, undo-send, conversation view and mobile signatures are not exposed by the API.
 - Permanent deletion requires the restricted full-access scope and an explicit override + confirmation.
-- Forwarding sends the text of the message; attachments are not re-attached.
+- Forwarding sends the message text. Original attachments are optional, subject to read permission, file limits and safety checks.
 
 **Not built in this repository (and why)**
 - LLM-based understanding, model selection, multilingual (Hindi) classification and external AI providers — the assistant/model layer is stubbed in the API.

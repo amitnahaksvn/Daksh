@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { buttonClass, EmptyState, ErrorState, Loading } from "@/components/ui";
+import { ErrorState, Loading } from "@/components/ui";
+import { GmailConnectCard } from "./GmailConnectCard";
 import { gmailControl, type GmailAccount } from "@/lib/gmailControl";
 import { AccountsTab, FollowUpsTab, GmailSettingsTab, RulesTab } from "@/components/gmail-control/WorkTabs";
 import { AiTab, AttachmentsTab, NotificationsTab, RepliesTab, SyncTab } from "@/components/gmail-control/ConfigTabs";
@@ -53,12 +54,7 @@ export function GmailControlCentre({ tab: controlledTab, onTabChange, hideTabs, 
   if (loadError) return <ErrorState error={loadError} onRetry={() => { setLoadError(null); loadAccounts(); }} />;
   if (!accounts) return <Loading label="Loading Gmail" />;
   if (accounts.length === 0) {
-    return (
-      <EmptyState>
-        <p className="mb-3">No Gmail account is connected yet.</p>
-        <button className={`${buttonClass} px-5 py-2.5 text-sm`} onClick={async () => { try { window.location.assign((await gmailControl.connect()).authorizationUrl); } catch { /* surfaced on the Apps page */ } }}>Connect Gmail</button>
-      </EmptyState>
-    );
+    return <GmailConnectCard buttonLabel="Connect Gmail" onConnected={() => { loadAccounts(); onAccountsChanged?.(); }} />;
   }
 
   const account = accounts.find((a) => a.id === selected) ?? accounts[0];
