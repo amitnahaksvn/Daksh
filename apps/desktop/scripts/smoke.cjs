@@ -79,8 +79,9 @@ async function waitFor(fn, what) {
     console.log(`ok  the page sees only { isDesktop, platform: ${info.d.platform} } and no Node`);
 
     await evaluate(main.webSocketDebuggerUrl, "window.openSignIn()");
-    const posted = await waitFor(async () => evaluate(main.webSocketDebuggerUrl, "JSON.stringify(window.__popupResult)"), "the popup message");
-    assert.deepEqual(JSON.parse(posted), { type: "daksh-app-oauth", key: "t", result: "connected" });
+    // Keep null falsy until the popup posts its result. JSON.stringify(null) would end the wait early.
+    const posted = await waitFor(() => evaluate(main.webSocketDebuggerUrl, "window.__popupResult"), "the popup message");
+    assert.deepEqual(posted, { type: "daksh-app-oauth", key: "t", result: "connected" });
     console.log("ok  a sign-in popup can report back to the app and close");
 
     await evaluate(main.webSocketDebuggerUrl, "window.open('https://example.com/'); true");
