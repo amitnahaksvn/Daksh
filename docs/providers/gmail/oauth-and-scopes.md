@@ -13,7 +13,9 @@
   the previous local connection. See [Google's scope reference](https://developers.google.com/workspace/gmail/api/auth/scopes).
 - The grant does not turn on automations or override Daksh permissions. In **Security**, allow specific actions as needed.
   The Assisted profile blocks trash, filter changes and settings management by default. Permanent deletion also needs an
-  explicit override and confirmation. Full Gmail does not include Workspace administration or delegation.
+  explicit override. The mailbox asks for confirmation. In [chat](README.md#gmail-in-chat), review is the default.
+  With **Run on request**, an explicit permanent deletion command can take effect immediately.
+  Full Gmail does not include Workspace administration or delegation.
 - Incremental authorization: `POST /connect?features=modify,compose,labels,settings,full` adds only the requested scopes
   (`include_granted_scopes=true`). Granted scopes are recorded per account from Google's token response.
 

@@ -534,7 +534,7 @@ public static class IntegrationsModule
         await catalog.UpdateManyAsync(c => c.IntegrationKey == "gmail" || c.IntegrationKey == "google-calendar",
             Builders<IntegrationCatalogEntry>.Update.Set(c => c.IsEnabled, true), cancellationToken: ct);
 
-        // These shopping apps block automated browsers, so there is nothing for Daksha to connect to: take them off the Apps page.
+        // Retire legacy browser shopping entries. Instamart is offered separately through its MCP connector.
         var removedShopping = new[] { "bigbasket", "zepto", "swiggy-instamart", "zomato", "swiggy" };
         await catalog.DeleteManyAsync(c => removedShopping.Contains(c.IntegrationKey), ct);
 
@@ -567,16 +567,20 @@ public static class IntegrationsModule
     private static IIntegrationProvider? FindProvider(IEnumerable<IIntegrationProvider> providers, string key) =>
         providers.FirstOrDefault(p => p.IntegrationKey == key);
 
-    private static async Task<IResult> ListCatalogAsync(IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
+    private static async Task<IResult> ListCatalogAsync(IMongoDatabase db, ClaimsPrincipalAccessor who, HttpContext http, CancellationToken ct)
     {
         var catalog = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(FilterDefinition<IntegrationCatalogEntry>.Empty)
             .SortBy(c => c.Category).ThenBy(c => c.Name).ToListAsync(ct);
+        // Instamart availability depends on the current API configuration, independent of shared storage.
+        if (InstamartModule.Available(http)) catalog.Add(InstamartModule.Entry);
         return Results.Ok(catalog.Select(ToCatalogDto));
     }
 
-    private static async Task<IResult> GetIntegrationDetailAsync(string integrationKey, IMongoDatabase db, ClaimsPrincipalAccessor who, CancellationToken ct)
+    private static async Task<IResult> GetIntegrationDetailAsync(string integrationKey, IMongoDatabase db, ClaimsPrincipalAccessor who, HttpContext http, CancellationToken ct)
     {
-        var entry = await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == integrationKey).FirstOrDefaultAsync(ct);
+        var entry = integrationKey == InstamartModule.Key
+            ? (InstamartModule.Available(http) ? InstamartModule.Entry : null)
+            : await db.GetCollection<IntegrationCatalogEntry>("integrations").Find(c => c.IntegrationKey == integrationKey).FirstOrDefaultAsync(ct);
         if (entry is null) return Results.NotFound();
 
         var all = await db.GetCollection<IntegrationConnection>("integrationConnections")
@@ -818,7 +822,7 @@ public static class IntegrationsModule
         {
             // A command is done and confirmed; anything else that reads like a question is answered by the assistant, in this same chat.
             var confirmation = await SelfAssistant.HandleAsync(db, orchestrator, protector, config, httpClients, connection.UserId, evt.Preview, loggerFactory.CreateLogger("SelfAssistant"), CancellationToken.None,
-                messenger: new WhatsAppSelfMessenger(db, whatsApp, connection));
+                messenger: new WhatsAppSelfMessenger(db, whatsApp, connection), request: http, channel: "wa:" + connection.Id);
             if (confirmation is not null)
             {
                 try { await whatsApp.SendMessageAsync(connection.Id, evt.ChatId, confirmation, quotedMessageId: null, ct, isAiGenerated: true); }

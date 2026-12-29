@@ -13,6 +13,10 @@ See `docs/POSTGRES_LEGACY.md` for the retired PostgreSQL/EF Core setup this repl
 Auth: `Auth__Mode=Development` (local only) or `Jwt` with `Auth__Authority`/`Auth__Audience`.
 Clients may send `X-Dev-User: <name>` in Development to act as different users.
 
+## Instamart
+
+The [Instamart instructions](providers/instamart/README.md) cover the offline demo in Development, optional Swiggy sign-in and callback URLs. Hosted access is off by default. See [Oracle API VM settings](providers/instamart/README.md#oracle-api-vm).
+
 ## Gmail
 
 Configure one Google web client per environment in the API. Each signed-in user can then choose

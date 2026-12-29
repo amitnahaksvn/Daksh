@@ -87,7 +87,13 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+export type GmailReview = {
+  id: string; action: string; label: string; account: string; target: string;
+  to?: string | null; subject?: string | null; body?: string | null;
+  editTo: boolean; editSubject: boolean; editBody: boolean; expiresAtUtc: string; needsFiles?: boolean;
+};
 export type AssistantReply = {
+  gmailReview?: GmailReview | null;
   conversationId: string;
   messageId: string;
   reply: string;
@@ -525,8 +531,10 @@ export type WhatsAppPendingReply = { id: string; chatId: string; chatName: strin
 const json = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const api = {
-  sendMessage: (message: string, conversationId?: string) =>
-    apiFetch<AssistantReply>("/api/v1/assistant/messages", json({ message, conversationId })),
+  sendMessage: (message: string, conversationId?: string, gmailAccountId?: string) =>
+    apiFetch<AssistantReply>("/api/v1/assistant/messages", json({ message, conversationId, gmailAccountId })),
+  decideGmail: (id: string, decision: { confirm: boolean; to?: string; subject?: string; body?: string; attachments?: GmailCompose["attachments"] }) =>
+    apiFetch<{ reply: string }>(`/api/v1/assistant/gmail/${encodeURIComponent(id)}`, json(decision)),
   conversations: () => apiFetch<ConversationSummary[]>("/api/v1/assistant/conversations"),
   messages: (id: string) => apiFetch<ChatMessage[]>(`/api/v1/assistant/conversations/${id}/messages`),
   deleteConversation: (id: string) => apiFetch<void>(`/api/v1/assistant/conversations/${id}`, { method: "DELETE" }),

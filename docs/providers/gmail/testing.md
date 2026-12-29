@@ -19,6 +19,11 @@ The browser tests cover the consent choice, popup origin and source, draft savin
 threaded replies, forwarding and cancellation of permanent deletion.
 No Google credentials or real mailbox are needed.
 
+`GmailChatTests` uses synthetic plans and a fake Google service. It exercises authenticated direct and reviewed requests,
+edited recipients and bodies, cancellation, replay protection, denied chat actions, cross-user access, ambiguous searches,
+mailbox actions, settings and privacy. The web tests cover the mailbox selector, review card and per-account controls.
+The AI project tests check history redaction. These tests do not establish live model accuracy or Google delivery.
+
 ## Optional manual test
 
 After the [Google setup](google-cloud-setup.md), use only a dedicated

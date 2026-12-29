@@ -1,4 +1,5 @@
 "use client";
+import { MAX_ATTACHMENT_BYTES, readAttachment, type Attached } from "@/lib/gmailAttachments";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, type GmailMessage, type GmailMessageSummary } from "@/lib/api";
@@ -74,20 +75,6 @@ function Icon({ path, className = "h-5 w-5" }: { path: string; className?: strin
 }
 
 type Draft = { to: string; subject: string; body: string; replyId?: string; forwardId?: string; includeOriginalFiles?: boolean };
-type Attached = { fileName: string; mimeType: string; data: string; size: number };
-
-const MAX_ATTACHMENT_BYTES = 14 * 1024 * 1024;
-
-/** Reads a chosen file as base64 for the send endpoint. */
-function readAttachment(file: File): Promise<Attached> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
-    reader.onload = () => resolve({ fileName: file.name, mimeType: file.type || "application/octet-stream", data: String(reader.result).split(",")[1] ?? "", size: file.size });
-    reader.readAsDataURL(file);
-  });
-}
-
 export function GmailMailbox({ showImages, onOpenSettings, initial }: {
   showImages: boolean; onOpenSettings?: () => void;
   /** Where to start when opened from the dashboard card: a query, a message to open, a blank compose window, or a focused search box. */

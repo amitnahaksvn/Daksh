@@ -1,5 +1,7 @@
 # API reference
 
+See [assistant API](../../API.md) for Gmail commands, single-use reviews and the per-account chat settings.
+
 Base `/api/integrations/gmail`, user-authenticated unless noted. Errors are RFC 7807 problem details with an optional `code`
 (`scope_upgrade_required`, `permission_denied`, `confirmation_required`, `version_conflict`, `account_disabled`, `not_connected`,
 `gmail_reauth_required`, `feature_disabled`). Gmail's own 401 is returned as **409** `gmail_reauth_required` so the web app doesn't treat it as a Daksha session expiry.

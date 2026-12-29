@@ -64,6 +64,8 @@ public static partial class GmailIntegrationModule
         services.AddHttpClient("google-oauth", client => client.BaseAddress = new Uri("https://oauth2.googleapis.com/"));
         services.AddHttpClient("gmail-api", client => client.BaseAddress = new Uri("https://gmail.googleapis.com/gmail/v1/"));
         services.AddSingleton<GmailServices>();
+        services.AddSingleton<GmailChatReviews>();
+        services.AddScoped<GmailChat>();
         services.AddSingleton<GmailPipeline>();
         services.AddSingleton<GmailSyncEngine>();
         services.AddHostedService<GmailSyncWorker>();
@@ -363,7 +365,8 @@ public static partial class GmailIntegrationModule
         IConfiguration config,
         IHttpClientFactory clients,
         ILoggerFactory loggerFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? accountId = null)
     {
         var logger = loggerFactory.CreateLogger("Daksh.Api.Gmail");
         if (q is { Length: > 500 } || pageToken is { Length: > 2048 })
@@ -377,7 +380,7 @@ public static partial class GmailIntegrationModule
         try
         {
             var permission = query == "in:inbox" ? GmailPermission.Read : GmailPermission.Search;
-            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, null, permission, ct);
+            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, accountId, permission, ct);
             using var list = await GmailApiForAsync(who.UserId, auth.Connection.Id, path, HttpMethod.Get, null, db, protector, config, clients, ct);
             var items = list.RootElement.TryGetProperty("messages", out var messageItems)
                 ? messageItems.EnumerateArray().Select(m => new GoogleMessageListItem(
@@ -445,12 +448,13 @@ public static partial class GmailIntegrationModule
         IConfiguration config,
         IHttpClientFactory clients,
         ILoggerFactory loggerFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? accountId = null)
     {
         var logger = loggerFactory.CreateLogger("Daksh.Api.Gmail");
         try
         {
-            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, null, GmailPermission.Read, ct);
+            var auth = await GmailGuard.AuthorizeAsync(db, who.UserId, accountId, GmailPermission.Read, ct);
             using var document = await GmailApiForAsync(who.UserId, auth.Connection.Id,
                 $"users/me/messages/{Uri.EscapeDataString(messageId)}?format=raw",
                 HttpMethod.Get, null, db, protector, config, clients, ct);
@@ -485,7 +489,7 @@ public static partial class GmailIntegrationModule
         }
     }
 
-    private static async Task<IResult> SendMessageAsync(
+    internal static async Task<IResult> SendMessageAsync(
         SendGmailMessageRequest request,
         IMongoDatabase db,
         ClaimsPrincipalAccessor who,
@@ -493,7 +497,8 @@ public static partial class GmailIntegrationModule
         IConfiguration config,
         IHttpClientFactory clients,
         ILoggerFactory loggerFactory,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? accountId = null)
     {
         var logger = loggerFactory.CreateLogger("Daksh.Api.Gmail");
         if (string.IsNullOrWhiteSpace(request.To) || request.To.Length > 1000)
@@ -517,7 +522,7 @@ public static partial class GmailIntegrationModule
 
         try
         {
-            var authorized = await GmailGuard.AuthorizeAsync(db, who.UserId, null, GmailPermission.Send, ct);
+            var authorized = await GmailGuard.AuthorizeAsync(db, who.UserId, accountId, GmailPermission.Send, ct);
             var context = await GetUserContextAsync(who.UserId, authorized.Connection.Id, db, protector, ct);
             var message = new MimeMessage();
             message.From.Add(MailboxAddress.Parse(context.Connection.AccountIdentifier!));
@@ -611,7 +616,7 @@ public static partial class GmailIntegrationModule
     }
 
     /// <summary>Calls the Gmail API as <paramref name="userId"/>'s account <paramref name="connectionId"/> (default account when null).
-    /// Refreshes the access token, retries 429/5xx with exponential backoff + jitter, and never throws Google's raw error body.</summary>
+    /// Refreshes the access token, retries quota errors and read-only 5xx responses with exponential backoff + jitter, and never throws Google's raw error body.</summary>
     internal static async Task<JsonDocument> GmailApiForAsync(
         string userId,
         string? connectionId,
@@ -646,7 +651,7 @@ public static partial class GmailIntegrationModule
             var rateLimited = response.StatusCode == HttpStatusCode.TooManyRequests
                 || (response.StatusCode == HttpStatusCode.Forbidden && (errorBody.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase) || errorBody.Contains("userRateLimitExceeded", StringComparison.OrdinalIgnoreCase)));
             if ((rateLimited || response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout or HttpStatusCode.InternalServerError)
-                && transientRetries < 3)
+                && (method == HttpMethod.Get || rateLimited) && transientRetries < 3)
             {
                 transientRetries++;
                 attempt--; // transient retries do not consume the single token-refresh retry

@@ -314,6 +314,9 @@ public sealed class AttachmentConfig
 public sealed class PermissionConfig
 {
     public string Profile { get; set; } = GmailProfiles.Assisted;
+    // Chat can narrow the connector's permissions. A manual action never consults these two settings.
+    public string ChatMode { get; set; } = "Review";
+    public List<string> ChatDenied { get; set; } = [];
     /// <summary>permission → forced allow/deny. Overrides the profile either way.</summary>
     public Dictionary<string, bool> Overrides { get; set; } = [];
 }
@@ -437,6 +440,9 @@ public static class GmailConfigValidator
         c.Attachments.ExcludedExtensions = CleanExt(c.Attachments.ExcludedExtensions);
 
         if (!GmailProfiles.Names.Contains(c.Permissions.Profile)) Err("permissions.profile", "Choose Read Only, Assisted or Autonomous.");
+        if (c.Permissions.ChatMode is not ("Off" or "Review" or "Direct")) Err("permissions.chatMode", "Choose a Gmail chat mode.");
+        if (c.Permissions.ChatDenied is null || c.Permissions.ChatDenied.Any(k => !GmailPermission.All.Contains(k)))
+            Err("permissions.chatDenied", "Unknown Gmail chat permission.");
         c.Permissions.Overrides = c.Permissions.Overrides.Where(kv => GmailPermission.All.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         c.Privacy.RetentionDays = Math.Clamp(c.Privacy.RetentionDays, 1, 3650);

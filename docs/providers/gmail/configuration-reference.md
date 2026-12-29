@@ -22,10 +22,15 @@ suspicious), business hours/weekends/holidays, `replyDelayMinutes`, `maxPerHour/
 
 **Attachments** – `enabled`, `allowedExtensions`, `excludedExtensions`, `maxSizeMb`, `autoClassify`, `detectDuplicates`, `retentionDays`.
 
+**Chat** – `permissions.chatMode` defaults to `Review`. The other choices are `Direct` and `Off`.
+`permissions.chatDenied` stores extra restrictions that only apply to chat. A denial for `send` covers
+outbound replies, forwards and sending drafts. Sharing requires `ai.enabled`, `ai.allowExternalProviders`,
+the `externalAi` permission, read and search access and the user's general provider consent.
+
 **Permissions** – `profile` (ReadOnly · Assisted · Autonomous) and per-permission `overrides`. **Privacy** – `storeSnippets`, `retentionDays`.
 
 Settings present in the stored document but **intentionally not exposed or without effect yet** (no backing feature): `ai.language`, `ai.modelId`,
-`ai.allowExternalProviders`, per-feature `priority`, `reply.personalInstructions/businessInstructions/language`, `followUp.autoSend` (always forced off),
+per-feature `priority`, `reply.personalInstructions/businessInstructions/language`, `followUp.autoSend` (always forced off),
 `notifications.digest/group`, `attachments.maxTotalStorageMb/aiAnalysis/deleteProcessedCopies`, `sync.syncAttachments/maxAttachmentMb`. They exist so
 saved data stays compatible when those features arrive; the UI hides them.
 

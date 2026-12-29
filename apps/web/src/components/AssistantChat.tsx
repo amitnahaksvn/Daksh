@@ -1,14 +1,15 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { ChatMailbox, GmailChatReview } from "./GmailChatReview";
+import { api, ApiError, type GmailReview } from "@/lib/api";
 import { announceChatsChanged, OPEN_CHAT_EVENT, takePendingChat } from "@/lib/dashboardTabsState";
 import { Markdown } from "./Markdown";
 import { Orb } from "./Orb";
 import { buttonClass, tileClass } from "./ui";
 
-type Line = { role: "user" | "assistant"; text: string; simulated?: boolean; typed?: boolean; sources?: string[] };
+type Line = { role: "user" | "assistant"; text: string; simulated?: boolean; typed?: boolean; sources?: string[]; gmailReview?: GmailReview | null };
 
-const SUGGESTIONS = ["Catch me up on today", "What's unread on WhatsApp?", "Any new emails in my inbox?", "What tasks are open?", "Summarise my latest chats"];
+const SUGGESTIONS = ["Catch me up on today", "What's unread on WhatsApp?", "Any new emails in my inbox?", "List my Gmail drafts", "Summarise my latest chats"];
 
 /** Types the reply out. Screen readers get the whole reply at once; people who prefer less motion (and tests) see it instantly. */
 function Reply({ text, animate }: { text: string; animate: boolean }) {
@@ -37,6 +38,7 @@ function Reply({ text, animate }: { text: string; animate: boolean }) {
 export function AssistantChat({ tall = false }: { tall?: boolean }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
+  const [mailbox, setMailbox] = useState<string>();
   const [conversationId, setConversationId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -79,11 +81,11 @@ export function AssistantChat({ tall = false }: { tall?: boolean }) {
     setLines((l) => [...l, { role: "user", text: message }]);
     setText("");
     try {
-      const r = await api.sendMessage(message, conversationId);
+      const r = await api.sendMessage(message, conversationId, mailbox);
       if (r.conversationId !== conversationId) announceChatsChanged(); // a new chat: it joins the sidebar's history
       setConversationId(r.conversationId);
       const motionOk = typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      setLines((l) => [...l, { role: "assistant", text: r.reply, simulated: r.isSimulated, typed: motionOk, sources: r.sources }]);
+      setLines((l) => [...l, { role: "assistant", text: r.reply, simulated: r.isSimulated, typed: motionOk, sources: r.sources, gmailReview: r.gmailReview }]);
     } catch (err) {
       setText(message);
       setLines((l) => l.slice(0, -1));
@@ -139,9 +141,11 @@ export function AssistantChat({ tall = false }: { tall?: boolean }) {
           ) : (
             <li key={i} className="flex max-w-[92%] items-start gap-2.5 self-start">
               <Orb size={26} className="mt-1" />
-              <div className="ai-reply rounded-2xl rounded-tl-md bg-surface-2 px-4 py-2.5 text-sm">
+              <div className="ai-reply min-w-0 rounded-2xl rounded-tl-md bg-surface-2 px-4 py-2.5 text-sm">
                 <span className="sr-only">Daksh: </span>
                 <Reply text={l.text} animate={!!l.typed} />
+                {l.gmailReview && <GmailChatReview key={l.gmailReview.id} review={l.gmailReview} onDone={(reply) =>
+                  setLines((old) => old.map((line) => line.gmailReview?.id === l.gmailReview?.id ? { ...line, text: reply, typed: false, gmailReview: null } : line))} />}
                 {l.simulated && <span className="ai-mono mt-1.5 block text-xs italic text-muted">(simulated reply)</span>}
                 {!!l.sources?.length && <span className="ai-mono mt-1.5 block text-xs text-muted">Checked: {l.sources.join(", ")}</span>}
               </div>
@@ -159,7 +163,7 @@ export function AssistantChat({ tall = false }: { tall?: boolean }) {
       {consent && (
         <div role="alert" className="shrink-0 rounded-2xl border border-line bg-surface-2 p-4 text-sm">
           <p className="font-semibold">Allow Daksha to use its AI provider?</p>
-          <p className="mt-1 text-muted">To answer, your question and any app data it needs (for example the chat or the mail you ask about) are sent to the AI provider. Daksha only reads; it never sends or changes anything from here. You can turn this off later in your privacy settings.</p>
+          <p className="mt-1 text-muted">To answer, your question and any app data it needs (for example the chat or the mail you ask about) are sent to the AI provider. Gmail can send and change mail according to your Gmail Security settings. Run on request executes direct commands immediately. You can turn this off later in your privacy settings.</p>
           <div className="mt-3 flex gap-2">
             <button type="button" onClick={() => void allowAndSend()} disabled={busy} className={buttonClass}>Allow and continue</button>
             <button type="button" onClick={() => setConsent(false)} className="rounded-full border border-line px-4 py-2 text-sm font-semibold hover:bg-surface">Not now</button>
@@ -167,6 +171,7 @@ export function AssistantChat({ tall = false }: { tall?: boolean }) {
         </div>
       )}
       {error && <p role="alert" className="shrink-0 text-sm font-medium text-danger">{error}</p>}
+      <ChatMailbox value={mailbox} onChange={setMailbox} />
       <form onSubmit={submit} className="flex shrink-0 items-end gap-2 rounded-2xl border border-line bg-surface-2 p-2">
         <label htmlFor="message" className="sr-only">Message</label>
         <textarea

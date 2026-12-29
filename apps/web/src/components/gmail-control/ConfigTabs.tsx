@@ -95,7 +95,7 @@ export function AiTab({ cfg, update }: Props) {
   const a = cfg.ai;
   return (
     <>
-      <Section title="AI email intelligence" hint="Daksha analyses mail on its own server with a built-in English classifier. Email text is never sent to an external AI provider.">
+      <Section title="AI email intelligence" hint="Classification runs locally. You can separately allow sharing email content with the chat provider under Security.">
         <Switch label="Enable AI processing for this account" checked={a.enabled} onChange={(v) => update((c) => { c.ai.enabled = v; })} />
         <SelectField label="Process" value={a.scope} onChange={(v) => update((c) => { c.ai.scope = v; })}
           options={[{ value: "all", label: "All emails" }, { value: "important", label: "Only important emails" }, { value: "categories", label: "Only selected categories" }]} />

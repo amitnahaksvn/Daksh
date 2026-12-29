@@ -11,11 +11,12 @@ Legend: ✅ implemented and unit-tested · 🟡 partial · ⚙️ needs external
 | Read, search (builder + saved), threads, drafts, reply/forward (threaded), labels, archive/trash/restore/star/read | ✅ ⚙️ | Automated tests use a simulated provider |
 | Filters, vacation, language, send-as signature | ✅ ⚙️ | Needs `settings` scope |
 | Forwarding addresses / auto-forwarding / IMAP / POP | 🟡 | Read-only |
-| Permanent delete | ✅ ⚙️ | Needs restricted scope + override + confirm |
+| Permanent delete | ✅ ⚙️ | Requires a restricted scope and explicit override. Direct mode requires an explicit permanent deletion command. |
+| Gmail in web chat | ✅ ⚙️ | [Per-account actions](README.md#gmail-in-chat), reviews and direct commands. Tested with a simulated AI and Gmail service. |
 | Sync: initial, incremental, resync, dedupe, retry/backoff, dead letters | ✅ | Automated coverage includes skipped sync |
 | Pub/Sub push + watch renewal + reconciliation | ✅ ⚙️ | Needs topic/subscription |
 | AI classification, summaries, action items, deadlines, injection guard, corrections | 🟡 | Heuristic, English only; no LLM |
-| AI model/language selection, external providers | ❌ | No AI layer to connect |
+| AI model/language selection, external providers | 🟡 | Chat uses the configured provider. Background classification stays local. |
 | Rules engine, test/preview/run/history, confirmation for destructive | ✅ | |
 | Auto-reply policy, drafts, gated auto-send, limits, one per thread | ✅ | Template text, not model-written |
 | Follow-ups (track, due, snooze, draft, complete, ignore, notify once) | ✅ | Never auto-sent |

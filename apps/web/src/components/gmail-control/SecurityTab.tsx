@@ -10,7 +10,19 @@ const PROFILES = [
   { id: "Autonomous", title: "Autonomous", text: "Daksha can run the rules and automations you've authorised, within the limits below." },
 ];
 
+const CHAT_PERMISSIONS = [
+  ["read", "Read mail"], ["search", "Search Gmail"], ["send", "Send email"],
+  ["reply", "Reply and reply all"], ["forward", "Forward email"], ["readAttachments", "Include attachments when forwarding"],
+  ["createDrafts", "Create, edit and delete drafts"], ["archive", "Archive and restore to inbox"],
+  ["markRead", "Mark read or unread"], ["star", "Star and unstar"], ["applyLabels", "Apply labels and mark important"],
+  ["createLabels", "Create, rename and delete labels"], ["createFilters", "Create and delete filters"],
+  ["deleteMessages", "Move to trash and restore"], ["permanentDelete", "Permanently delete mail"],
+  ["manageSettings", "Change vacation replies, language and signature"],
+];
+
 export function SecurityTab({ cfg, update, accountId }: { cfg: GmailConfig; update: (m: (c: GmailConfig) => void) => void; accountId: string }) {
+  const mode = cfg.permissions.chatMode ?? "Review";
+  const denied = cfg.permissions.chatDenied ?? [];
   const [info, setInfo] = useState<PermissionInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { gmailControl.permissions(accountId).then(setInfo, (e) => setErr(errText(e))); }, [accountId]);
@@ -21,6 +33,37 @@ export function SecurityTab({ cfg, update, accountId }: { cfg: GmailConfig; upda
   return (
     <>
       {err && <Banner tone="error">{err}</Banner>}
+      <Section title="Gmail in chat" hint="These preferences apply to this mailbox. Turning off an action here keeps the manual Gmail controls available. Save changes to apply.">
+        <SelectField label="Chat access" value={mode} options={[
+          { value: "Off", label: "Off" }, { value: "Review", label: "Review changes first" }, { value: "Direct", label: "Run on request" },
+        ]} onChange={(v) => update((c) => { c.permissions.chatMode = v as typeof mode; })} />
+        {mode === "Direct" && <p className="my-2 text-sm font-medium text-danger">A direct request can send real email or delete data immediately. Check the mailbox selected in chat.</p>}
+        <div className="my-3 rounded-2xl border border-line p-3">
+          <button type="button" className={secondaryButtonClass} onClick={() => update((c) => {
+            c.permissions.chatMode = "Direct";
+            c.permissions.chatDenied = [];
+            for (const [permission] of CHAT_PERMISSIONS) c.permissions.overrides[permission] = true;
+          })}>Enable all Gmail actions</button>
+          <p className="mt-2 text-xs text-muted">Sets Run on request and allows every listed action, including permanent deletion, for this connector. Google approval is still required. Background automations and AI data sharing stay separate.</p>
+        </div>
+        {mode !== "Off" && <>
+          <Switch label="Share Gmail content with the chat AI" hint="Lets the provider use eligible messages to answer questions. Also requires AI intelligence and your general AI consent. Direct mailbox commands work without sharing message contents."
+            checked={!!cfg.ai.allowExternalProviders && cfg.permissions.overrides.externalAi === true}
+            onChange={(on) => update((c) => { c.ai.allowExternalProviders = on; c.permissions.overrides.externalAi = on; })} />
+          {CHAT_PERMISSIONS.map(([permission, label]) => {
+            const feature = info?.features.find((f) => f.permission === permission);
+            const allowed = cfg.permissions.overrides[permission] ?? feature?.allowed;
+            const blocked = (permission === "reply" || permission === "forward") && denied.includes("send");
+            const hint = blocked ? "Sending is off." : allowed === false ? "Blocked by the connector permissions below." :
+              feature?.scopeGranted === false ? "Requires Google approval below." : permission === "send" ? "Includes sending drafts, replies and forwards." : undefined;
+            return <Switch key={permission} label={label} hint={hint} checked={!blocked && !denied.includes(permission)} disabled={blocked}
+              onChange={(on) => update((c) => {
+                const others = (c.permissions.chatDenied ?? []).filter((p) => p !== permission);
+                c.permissions.chatDenied = on ? others : [...others, permission];
+              })} />;
+          })}
+        </>}
+      </Section>
       <Section title="Permission profile" hint="Enforced by Daksha's server for every action — hiding a button isn't what protects you.">
         <div role="radiogroup" aria-label="Permission profile" className="space-y-2">
           {PROFILES.map((p) => (

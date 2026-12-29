@@ -73,7 +73,7 @@ public static class AssistantContextBuilder
         $"Chat with {name}:\n" + string.Join("\n", messages.OrderBy(m => m.At).Select(m => $"[{m.At.ToLocalTime():d MMM HH:mm}] {(m.FromMe ? "Me" : m.Who)}: {Clip(m.Text, 300)}"));
 
     public static async Task<AssistantContextResult> BuildAsync(IMongoDatabase db, string userId, string question,
-        Func<string?, Task<IReadOnlyList<GmailMessageSummary>?>> recentMail, CancellationToken ct, Func<string, string, Task<string?>>? readMail = null, Func<string, Task<AssistantContextResult>>? microsoft = null, Func<string, Task<AssistantContextResult>>? workspace = null)
+        Func<string?, Task<IReadOnlyList<GmailMessageSummary>?>> recentMail, CancellationToken ct, Func<string, string, Task<string?>>? readMail = null, Func<string, Task<AssistantContextResult>>? microsoft = null, Func<string, Task<AssistantContextResult>>? workspace = null, string? gmailAccountId = null)
     {
         var sources = new List<string>();
         var sb = new StringBuilder();
@@ -166,12 +166,35 @@ public static class AssistantContextBuilder
 
         if (intent.Mail || overview)
         {
-            var hasGmail = connections.Any(c => c.IntegrationKey == "gmail");
+            var readable = new Dictionary<string, AiConfig>();
+            foreach (var c in linked.Where(c => c.IntegrationKey == "gmail" && c.Status == ConnectionStatus.Connected && (gmailAccountId == null || c.Id == gmailAccountId)))
+            {
+                try
+                {
+                    var auth = await GmailGuard.AuthorizeAsync(db, userId, c.Id, GmailPermission.Search, ct);
+                    GmailChat.RequireChat(auth, GmailPermission.Read);
+                    GmailChat.RequireChat(auth, GmailPermission.Search);
+                    GmailChat.RequireChat(auth, GmailPermission.ExternalAi);
+                    if (auth.Config.Ai.Enabled && auth.Config.Ai.AllowExternalProviders) readable[c.Id] = auth.Config.Ai;
+                }
+                catch (GmailIntegrationException) { /* A disabled or restricted account contributes no data. */ }
+            }
+            var ids = readable.Keys.ToArray();
+            var hasGmail = ids.Length > 0;
+            if (!hasGmail && linked.Any(c => c.IntegrationKey == "gmail"))
+                sb.AppendLine("Gmail context is restricted. In Gmail Security check chat access, read, search and external AI sharing.");
             // The mail Daksha has already synced covers EVERY connected Gmail account, can be searched for what was asked about, reaches back
             // past a week, and needs no live Gmail calls (which are rate limited). The live inbox is only the fallback when nothing is synced yet.
             var local = hasGmail
-                ? await db.GetCollection<GmailMessageDoc>("gmailMessages").Find(d => d.UserId == userId && !d.Labels.Contains("SENT")).SortByDescending(d => d.DateUtc).Limit(300).ToListAsync(ct)
+                ? await db.GetCollection<GmailMessageDoc>("gmailMessages").Find(d => d.UserId == userId && ids.Contains(d.AccountId) && !d.Labels.Contains("SENT")).SortByDescending(d => d.DateUtc).Limit(300).ToListAsync(ct)
                 : [];
+            local = local.Where(d => GmailIntelligence.ShouldProcess(readable[d.AccountId], d.From, d.Labels)
+                && (readable[d.AccountId].Scope switch
+                {
+                    "important" => d.Important,
+                    "categories" => readable[d.AccountId].Categories.Intersect(d.Categories).Any(),
+                    _ => true
+                })).ToList();
             string When(DateTime? at) => at is { } t ? t.ToLocalTime().ToString("d MMM HH:mm") : "";
             string Body(GmailMessageDoc d) => Clip(string.IsNullOrWhiteSpace(d.Summary) ? d.Snippet : d.Summary, 140);
 
@@ -214,8 +237,9 @@ public static class AssistantContextBuilder
             }
             else
             {
-                var gmailAccounts = connections.Where(c => c.IntegrationKey == "gmail").Select(c => c.Id).ToList();
-                var liveLists = hasGmail ? await Task.WhenAll(gmailAccounts.Select(recentMail)) : [];
+                // Live summaries lack labels and classification. Never fall back past those exclusions.
+                var gmailAccounts = ids.Where(id => readable[id].Scope == "all" && readable[id].ExcludedLabels.Count == 0);
+                var liveLists = hasGmail ? await Task.WhenAll(gmailAccounts.Select(async id => (await recentMail(id))?.Where(m => GmailIntelligence.ShouldProcess(readable[id], m.From, [])).ToList())) : [];
                 var mail = liveLists.Where(l => l is not null).SelectMany(l => l!).OrderByDescending(m => m.Date).Take(15).ToList();
                 if (mail is { Count: > 0 })
                 {
@@ -231,9 +255,18 @@ public static class AssistantContextBuilder
                         foreach (var (m, code) in codes) sb.AppendLine($"- {code} from {Clip(m.From, 50)} — {Clip(m.Subject, 70)}");
                     }
                 }
-                else if (intent.Mail) sb.AppendLine().AppendLine(hasGmail
+                else if (intent.Mail && (hasGmail || !linked.Any(c => c.IntegrationKey == "gmail"))) sb.AppendLine().AppendLine(hasGmail
                     ? "Gmail is connected but no emails have been synced yet and the live inbox could not be read right now (it may be rate limited or need to be reconnected)."
                     : "Gmail is not connected.");
+            }
+            if (intent.Mail || intent.Codes)
+            {
+                var flagged = local.Where(d => (d.Important || d.Urgent) && d.DateUtc >= DateTime.UtcNow.AddDays(-7)).Take(8).ToList();
+                if (flagged.Count > 0)
+                {
+                    sb.AppendLine().AppendLine("Important or urgent emails this week:");
+                    foreach (var d in flagged) sb.AppendLine($"- {(d.Urgent ? "[urgent] " : "")}{(d.DateUtc is { } when ? when.ToLocalTime().ToString("d MMM HH:mm") : "")} From {Clip(d.From, 50)} — {Clip(d.Subject, 90)}");
+                }
             }
         }
 
@@ -260,18 +293,6 @@ public static class AssistantContextBuilder
                 sources.Add("Lists");
             }
             else if (intent.Lists) sb.AppendLine().AppendLine("The owner's lists are empty.");
-        }
-
-        if (intent.Mail || intent.Codes)
-        {
-            var flagged = await db.GetCollection<GmailMessageDoc>("gmailMessages")
-                .Find(d => d.UserId == userId && (d.Important || d.Urgent) && d.DateUtc >= DateTime.UtcNow.AddDays(7 * -1))
-                .SortByDescending(d => d.DateUtc).Limit(8).ToListAsync(ct);
-            if (flagged.Count > 0)
-            {
-                sb.AppendLine().AppendLine("Important or urgent emails this week:");
-                foreach (var d in flagged) sb.AppendLine($"- {(d.Urgent ? "[urgent] " : "")}{(d.DateUtc is { } when ? when.ToLocalTime().ToString("d MMM HH:mm") : "")} From {Clip(d.From, 50)} — {Clip(d.Subject, 90)}");
-            }
         }
 
         if (intent.Tasks || overview)

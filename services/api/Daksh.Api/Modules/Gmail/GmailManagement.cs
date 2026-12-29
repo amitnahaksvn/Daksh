@@ -121,92 +121,11 @@ public static partial class GmailIntegrationModule
         }));
 
         // ── messages ───────────────────────────────────────────────────────────────────────────────────
-        g.MapPost("/messages/{id}/actions/{action}", (string id, string action, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (action is "trash" or "untrash")
-            {
-                var t = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.DeleteMessages, ct);
-                using var _ = await svc.Api(who.UserId, t.Connection.Id, $"users/me/messages/{Uri.EscapeDataString(id)}/{action}", HttpMethod.Post, null, ct);
-                await svc.Audit(who.UserId, t.Connection.Id, $"message.{action}", id, ct: ct);
-                return Results.Ok(new { id, action });
-            }
-            if (!GmailServices.LabelActions.TryGetValue(action, out var spec)) return Results.NotFound();
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, spec.Permission, ct);
-            await svc.ModifyLabels(who.UserId, auth.Connection.Id, id, spec.Add, spec.Remove, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, $"message.{action}", id, ct: ct);
-            return Results.Ok(new { id, action });
-        }));
-        g.MapPost("/messages/{id}/labels", (string id, string? accountId, ModifyLabelsRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ApplyLabels, ct);
-            var add = (r.Add ?? []).Take(20).ToArray(); var remove = (r.Remove ?? []).Take(20).ToArray();
-            if (add.Length + remove.Length == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["labels"] = ["Choose at least one label to add or remove."] });
-            await svc.ModifyLabels(who.UserId, auth.Connection.Id, id, add, remove, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "message.labels", id, ct: ct);
-            return Results.Ok(new { id });
-        }));
-        g.MapDelete("/messages/{id}", (string id, string? accountId, bool confirm, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (!confirm) return Results.Problem(statusCode: 409, title: "Permanent deletion can't be undone. Confirm to continue.", extensions: new Dictionary<string, object?> { ["code"] = "confirmation_required" });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.PermanentDelete, ct);
-            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/messages/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
-            await svc.Db.GetCollection<GmailMessageDoc>("gmailMessages").DeleteOneAsync(d => d.Key == $"{auth.Connection.Id}:{id}", ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "message.permanentDelete", id, approval: "Approved", ct: ct);
-            return Results.Ok(new { id });
-        }));
-        g.MapPost("/messages/{id}/reply", (string id, string? accountId, ReplyRequest r, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (string.IsNullOrWhiteSpace(r.Body) || r.Body.Length > 100_000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["Enter a reply up to 100,000 characters."] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, r.Send ? GmailPermission.Reply : GmailPermission.CreateDrafts, ct, readsMessage: true);
-            var original = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
-            var body = AppendSignature(r.Body, auth.Config.Reply.Signature);
-            if (!r.Send)
-            {
-                var draftId = await pipe.CreateReplyDraftAsync(who.UserId, auth.Connection.Id, auth.Account.Email, original, body, ct);
-                await svc.Audit(who.UserId, auth.Connection.Id, "reply.draft", id, ct: ct);
-                return Results.Ok(new { draftId });
-            }
-            var (inReplyTo, refs, subject) = GmailServices.ReplyHeaders(original);
-            var to = string.IsNullOrWhiteSpace(original.Header("Reply-To")) ? original.Header("From") : original.Header("Reply-To");
-            var cc = r.ReplyAll ? string.Join(", ", new[] { original.Header("To"), original.Header("Cc") }.Where(x => x.Length > 0)) : null;
-            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
-            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
-            var raw = GmailServices.BuildMime(auth.Account.Email, to, RemoveSelf(cc, auth.Account.Email), subject, body, inReplyTo, refs, files);
-            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw, threadId = original.ThreadId }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "reply.send", id, ct: ct);
-            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null });
-        }));
-        g.MapPost("/messages/{id}/forward", (string id, string? accountId, ForwardRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (string.IsNullOrWhiteSpace(r.To) || r.To.Length > 1000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter one or more recipients."] });
-            try { MimeKit.InternetAddressList.Parse(r.To); } catch (MimeKit.ParseException) { return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter valid email addresses."] }); }
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Forward, ct);
-            if (r.IncludeAttachments) GmailGuard.Require(auth, GmailPermission.ReadAttachments);
-            var m = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
-            var note = string.IsNullOrWhiteSpace(r.Note) ? "" : r.Note.Trim() + "\n\n";
-            var body = $"{note}---------- Forwarded message ----------\nFrom: {m.Header("From")}\nDate: {m.Date:R}\nSubject: {m.Header("Subject")}\nTo: {m.Header("To")}\n\n{m.Text}";
-            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
-            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
-            var skipped = new List<string>();
-            if (r.IncludeAttachments)
-            {
-                long total = files.Sum(f => (long)f.Bytes.Length);
-                foreach (var a in m.Attachments.Take(GmailOutgoing.MaxFiles - files.Count))
-                {
-                    // The same rules as downloading: unsafe or oversized files are left out, and the person is told which.
-                    if (GmailAttachmentSafety.Inspect(a.FileName, [], auth.Config.Attachments, a.Size).Blocked || total + a.Size > GmailOutgoing.MaxTotalBytes) { skipped.Add(GmailAttachmentSafety.SafeFileName(a.FileName)); continue; }
-                    var bytes = await svc.AttachmentBytes(who.UserId, auth.Connection.Id, id, a.AttachmentId, ct);
-                    var check = GmailAttachmentSafety.Inspect(a.FileName, bytes.AsSpan(0, Math.Min(bytes.Length, 512)), auth.Config.Attachments, bytes.Length);
-                    if (check.Blocked) { skipped.Add(check.SafeFileName); continue; }
-                    total += bytes.Length;
-                    files.Add(new ReadyAttachment(check.SafeFileName, string.IsNullOrWhiteSpace(a.MimeType) ? "application/octet-stream" : a.MimeType, bytes));
-                }
-            }
-            var raw = GmailServices.BuildMime(auth.Account.Email, r.To, null, (m.Header("Subject").StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? "" : "Fwd: ") + m.Header("Subject"), body, attachments: files);
-            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "message.forward", id, ct: ct);
-            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null, attachmentsIncluded = files.Count > 0, attachmentCount = files.Count, skipped });
-        }));
+        g.MapPost("/messages/{id}/actions/{action}", ChangeMessageAsync);
+        g.MapPost("/messages/{id}/labels", SetMessageLabelsAsync);
+        g.MapDelete("/messages/{id}", DeleteMessageAsync);
+        g.MapPost("/messages/{id}/reply", ReplyMessageAsync);
+        g.MapPost("/messages/{id}/forward", ForwardMessageAsync);
         g.MapPost("/search/build", (GmailSearchCriteria c) => Results.Ok(new { query = GmailSearchBuilder.Build(c) }));
         g.MapGet("/saved-searches", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
             Results.Ok(await svc.Db.GetCollection<GmailSavedSearch>("gmailSavedSearches").Find(s => s.UserId == who.UserId).SortBy(s => s.Name).ToListAsync(ct))));
@@ -277,42 +196,10 @@ public static partial class GmailIntegrationModule
             var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Read, ct);
             return Results.Ok(await GetDraftAsync(svc, who.UserId, auth.Connection.Id, id, ct));
         }));
-        g.MapPost("/drafts", (string? accountId, ComposeRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
-            if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
-            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
-            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
-            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", AppendSignature(r.Body ?? "", auth.Config.Reply.Signature), attachments: files);
-            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/drafts", HttpMethod.Post, new { message = new { raw, threadId = r.ThreadId } }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "draft.create", ct: ct);
-            return Results.Ok(new { draftId = created.RootElement.GetProperty("id").GetString() });
-        }));
-        g.MapPut("/drafts/{id}", (string id, string? accountId, ComposeRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
-            if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
-            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
-            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
-            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", r.Body ?? "", attachments: files);
-            using var updated = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/drafts/{Uri.EscapeDataString(id)}", HttpMethod.Put, new { message = new { raw, threadId = r.ThreadId } }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "draft.update", id, ct: ct);
-            return Results.Ok(new { draftId = id });
-        }));
-        g.MapDelete("/drafts/{id}", (string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
-            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/drafts/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "draft.delete", id, ct: ct);
-            return Results.NoContent();
-        }));
-        g.MapPost("/drafts/{id}/send", (string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Send, ct);
-            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/drafts/send", HttpMethod.Post, new { id }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "draft.send", id, ct: ct);
-            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null });
-        }));
+        g.MapPost("/drafts", CreateDraftAsync);
+        g.MapPut("/drafts/{id}", UpdateDraftAsync);
+        g.MapDelete("/drafts/{id}", DeleteDraftAsync);
+        g.MapPost("/drafts/{id}/send", SendDraftAsync);
 
         // ── labels & filters ───────────────────────────────────────────────────────────────────────────
         g.MapGet("/labels", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
@@ -323,59 +210,17 @@ public static partial class GmailIntegrationModule
                 ? arr.EnumerateArray().Select(l => new { id = l.GetProperty("id").GetString(), name = l.GetProperty("name").GetString(), type = l.TryGetProperty("type", out var t) ? t.GetString() : "user" }).OrderBy(l => l.type == "system" ? 0 : 1).ThenBy(l => l.name).ToArray() : [];
             return Results.Ok(new { labels });
         }));
-        g.MapPost("/labels", (string? accountId, LabelRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (LabelNameError(r.Name) is { } err) return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [err] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
-            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/labels", HttpMethod.Post, new { name = r.Name!.Trim(), labelListVisibility = "labelShow", messageListVisibility = "show" }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "label.create", r.Name, ct: ct);
-            return Results.Ok(new { id = created.RootElement.GetProperty("id").GetString(), name = created.RootElement.GetProperty("name").GetString() });
-        }));
-        g.MapPut("/labels/{id}", (string id, string? accountId, LabelRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (LabelNameError(r.Name) is { } err) return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [err] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
-            if (IsSystemLabel(id)) return Results.Problem(statusCode: 409, title: "Gmail's built-in labels can't be renamed.");
-            using var updated = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/labels/{Uri.EscapeDataString(id)}", HttpMethod.Put, new { id, name = r.Name!.Trim() }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "label.update", id, ct: ct);
-            return Results.Ok(new { id, name = r.Name.Trim() });
-        }));
-        g.MapDelete("/labels/{id}", (string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
-            if (IsSystemLabel(id)) return Results.Problem(statusCode: 409, title: "Gmail's built-in labels can't be deleted.");
-            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/labels/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "label.delete", id, ct: ct);
-            return Results.NoContent();
-        }));
+        g.MapPost("/labels", CreateLabelAsync);
+        g.MapPut("/labels/{id}", RenameLabelAsync);
+        g.MapDelete("/labels/{id}", DeleteLabelAsync);
         g.MapGet("/filters", (string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
         {
             var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
             using var doc = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/filters", ct: ct);
             return Results.Ok(new { filters = doc.RootElement.TryGetProperty("filter", out var arr) ? JsonSerializer.Deserialize<JsonElement>(arr.GetRawText()) : JsonSerializer.Deserialize<JsonElement>("[]") });
         }));
-        g.MapPost("/filters", (string? accountId, FilterRequest r, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (string.IsNullOrWhiteSpace(r.From) && string.IsNullOrWhiteSpace(r.To) && string.IsNullOrWhiteSpace(r.Subject) && string.IsNullOrWhiteSpace(r.Query) && r.HasAttachment != true)
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["criteria"] = ["Add at least one condition to the filter."] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateFilters, ct);
-            var add = new List<string>(r.AddLabels ?? []); var remove = new List<string>(r.RemoveLabels ?? []);
-            if (r.Archive) remove.Add("INBOX"); if (r.MarkRead) remove.Add("UNREAD"); if (r.Star) add.Add("STARRED");
-            if (add.Count + remove.Count == 0 && string.IsNullOrWhiteSpace(r.ForwardTo)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["action"] = ["Choose what the filter should do."] });
-            if (!string.IsNullOrWhiteSpace(r.ForwardTo) && !await pipe.IsVerifiedForwardingAddressAsync(who.UserId, auth.Connection.Id, r.ForwardTo, ct))
-                return Results.Problem(statusCode: 409, title: $"{r.ForwardTo} isn't a verified forwarding address on this Gmail account.");
-            var body = new { criteria = new { from = r.From, to = r.To, subject = r.Subject, query = r.Query, hasAttachment = r.HasAttachment }, action = new { addLabelIds = add.Distinct().ToArray(), removeLabelIds = remove.Distinct().ToArray(), forward = string.IsNullOrWhiteSpace(r.ForwardTo) ? null : r.ForwardTo } };
-            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/filters", HttpMethod.Post, body, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "filter.create", created.RootElement.TryGetProperty("id", out var fid) ? fid.GetString() : null, ct: ct);
-            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(created.RootElement.GetRawText()));
-        }));
-        g.MapDelete("/filters/{id}", (string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateFilters, ct);
-            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/settings/filters/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "filter.delete", id, ct: ct);
-            return Results.NoContent();
-        }));
+        g.MapPost("/filters", CreateFilterAsync);
+        g.MapDelete("/filters/{id}", DeleteFilterAsync);
         g.MapPost("/filters/test", (string? accountId, GmailSearchCriteria c, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
         {
             var query = GmailSearchBuilder.Build(c);
@@ -415,40 +260,9 @@ public static partial class GmailIntegrationModule
                 },
             });
         }));
-        g.MapPut("/account-settings/vacation", (string? accountId, VacationRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            var errors = new Dictionary<string, string[]>();
-            if (r.Subject is { Length: > 255 }) errors["subject"] = ["The subject can be at most 255 characters."];
-            if (r.Body is { Length: > 10_000 }) errors["body"] = ["The message can be at most 10,000 characters."];
-            if (r.EnableAutoReply && string.IsNullOrWhiteSpace(r.Body)) errors["body"] = ["Write the auto-reply message."];
-            DateTimeOffset? start = null, end = null;
-            if (!string.IsNullOrWhiteSpace(r.StartDate)) { if (DateTimeOffset.TryParse(r.StartDate, out var s)) start = s; else errors["startDate"] = ["Enter a valid start date."]; }
-            if (!string.IsNullOrWhiteSpace(r.EndDate)) { if (DateTimeOffset.TryParse(r.EndDate, out var e)) end = e; else errors["endDate"] = ["Enter a valid end date."]; }
-            if (start is not null && end is not null && end <= start) errors["endDate"] = ["The end date must be after the start date."];
-            if (errors.Count > 0) return Results.ValidationProblem(errors);
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
-            var body = new { enableAutoReply = r.EnableAutoReply, responseSubject = r.Subject, responseBodyPlainText = r.Body, restrictToContacts = r.RestrictToContacts, restrictToDomain = r.RestrictToDomain,
-                startTime = start?.ToUnixTimeMilliseconds().ToString(), endTime = end?.ToUnixTimeMilliseconds().ToString() };
-            using var doc = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/vacation", HttpMethod.Put, body, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "settings.vacation", approval: "Approved", ct: ct);
-            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
-        }));
-        g.MapPut("/account-settings/language", (string? accountId, LanguageRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (string.IsNullOrWhiteSpace(r.DisplayLanguage) || r.DisplayLanguage.Length > 20) return Results.ValidationProblem(new Dictionary<string, string[]> { ["displayLanguage"] = ["Enter a language code such as en or hi."] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
-            using var doc = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/language", HttpMethod.Put, new { displayLanguage = r.DisplayLanguage.Trim() }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "settings.language", ct: ct);
-            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
-        }));
-        g.MapPatch("/account-settings/send-as/{email}", (string email, string? accountId, SendAsPatch r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
-        {
-            if (r.Signature is { Length: > 10_000 } || r.DisplayName is { Length: > 100 }) return Results.ValidationProblem(new Dictionary<string, string[]> { ["signature"] = ["The signature or display name is too long."] });
-            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
-            using var doc = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/settings/sendAs/{Uri.EscapeDataString(email)}", HttpMethod.Patch, new { displayName = r.DisplayName, signature = r.Signature }, ct);
-            await svc.Audit(who.UserId, auth.Connection.Id, "settings.sendAs", email, ct: ct);
-            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
-        }));
+        g.MapPut("/account-settings/vacation", SetVacationAsync);
+        g.MapPut("/account-settings/language", SetLanguageAsync);
+        g.MapPatch("/account-settings/send-as/{email}", SetSendAsAsync);
 
         // ── attachments ────────────────────────────────────────────────────────────────────────────────
         g.MapGet("/messages/{id}/attachments", (string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
@@ -537,6 +351,226 @@ public static partial class GmailIntegrationModule
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
 
     // A Google 401 is not a Daksh session expiry.
+    internal static Task<IResult> ChangeMessageAsync(string id, string action, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (action is "trash" or "untrash")
+            {
+                var t = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.DeleteMessages, ct);
+                using var _ = await svc.Api(who.UserId, t.Connection.Id, $"users/me/messages/{Uri.EscapeDataString(id)}/{action}", HttpMethod.Post, null, ct);
+                await svc.Audit(who.UserId, t.Connection.Id, $"message.{action}", id, ct: ct);
+                return Results.Ok(new { id, action });
+            }
+            if (!GmailServices.LabelActions.TryGetValue(action, out var spec)) return Results.NotFound();
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, spec.Permission, ct);
+            await svc.ModifyLabels(who.UserId, auth.Connection.Id, id, spec.Add, spec.Remove, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, $"message.{action}", id, ct: ct);
+            return Results.Ok(new { id, action });
+        });
+
+    internal static Task<IResult> SetMessageLabelsAsync(string id, string? accountId, ModifyLabelsRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ApplyLabels, ct);
+            var add = (r.Add ?? []).Take(20).ToArray(); var remove = (r.Remove ?? []).Take(20).ToArray();
+            if (add.Length + remove.Length == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["labels"] = ["Choose at least one label to add or remove."] });
+            await svc.ModifyLabels(who.UserId, auth.Connection.Id, id, add, remove, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "message.labels", id, ct: ct);
+            return Results.Ok(new { id });
+        });
+
+    internal static Task<IResult> DeleteMessageAsync(string id, string? accountId, bool confirm, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (!confirm) return Results.Problem(statusCode: 409, title: "Permanent deletion can't be undone. Confirm to continue.", extensions: new Dictionary<string, object?> { ["code"] = "confirmation_required" });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.PermanentDelete, ct);
+            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/messages/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
+            await svc.Db.GetCollection<GmailMessageDoc>("gmailMessages").DeleteOneAsync(d => d.Key == $"{auth.Connection.Id}:{id}", ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "message.permanentDelete", id, approval: "Approved", ct: ct);
+            return Results.Ok(new { id });
+        });
+
+    internal static Task<IResult> ReplyMessageAsync(string id, string? accountId, ReplyRequest r, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(r.Body) || r.Body.Length > 100_000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["Enter a reply up to 100,000 characters."] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, r.Send ? GmailPermission.Reply : GmailPermission.CreateDrafts, ct, readsMessage: true);
+            var original = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
+            var body = AppendSignature(r.Body, auth.Config.Reply.Signature);
+            if (!r.Send)
+            {
+                var draftId = await pipe.CreateReplyDraftAsync(who.UserId, auth.Connection.Id, auth.Account.Email, original, body, ct);
+                await svc.Audit(who.UserId, auth.Connection.Id, "reply.draft", id, ct: ct);
+                return Results.Ok(new { draftId });
+            }
+            var (inReplyTo, refs, subject) = GmailServices.ReplyHeaders(original);
+            var to = string.IsNullOrWhiteSpace(original.Header("Reply-To")) ? original.Header("From") : original.Header("Reply-To");
+            var cc = r.ReplyAll ? string.Join(", ", new[] { original.Header("To"), original.Header("Cc") }.Where(x => x.Length > 0)) : null;
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, to, RemoveSelf(cc, auth.Account.Email), subject, body, inReplyTo, refs, files);
+            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw, threadId = original.ThreadId }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "reply.send", id, ct: ct);
+            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null });
+        });
+
+    internal static Task<IResult> ForwardMessageAsync(string id, string? accountId, ForwardRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(r.To) || r.To.Length > 1000) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter one or more recipients."] });
+            try { MimeKit.InternetAddressList.Parse(r.To); } catch (MimeKit.ParseException) { return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Enter valid email addresses."] }); }
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Forward, ct);
+            if (r.IncludeAttachments) GmailGuard.Require(auth, GmailPermission.ReadAttachments);
+            var m = await svc.Fetch(who.UserId, auth.Connection.Id, id, ct);
+            var note = string.IsNullOrWhiteSpace(r.Note) ? "" : r.Note.Trim() + "\n\n";
+            var body = $"{note}---------- Forwarded message ----------\nFrom: {m.Header("From")}\nDate: {m.Date:R}\nSubject: {m.Header("Subject")}\nTo: {m.Header("To")}\n\n{m.Text}";
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var skipped = new List<string>();
+            if (r.IncludeAttachments)
+            {
+                long total = files.Sum(f => (long)f.Bytes.Length);
+                foreach (var a in m.Attachments.Take(GmailOutgoing.MaxFiles - files.Count))
+                {
+                    // The same rules as downloading: unsafe or oversized files are left out, and the person is told which.
+                    if (GmailAttachmentSafety.Inspect(a.FileName, [], auth.Config.Attachments, a.Size).Blocked || total + a.Size > GmailOutgoing.MaxTotalBytes) { skipped.Add(GmailAttachmentSafety.SafeFileName(a.FileName)); continue; }
+                    var bytes = await svc.AttachmentBytes(who.UserId, auth.Connection.Id, id, a.AttachmentId, ct);
+                    var check = GmailAttachmentSafety.Inspect(a.FileName, bytes.AsSpan(0, Math.Min(bytes.Length, 512)), auth.Config.Attachments, bytes.Length);
+                    if (check.Blocked) { skipped.Add(check.SafeFileName); continue; }
+                    total += bytes.Length;
+                    files.Add(new ReadyAttachment(check.SafeFileName, string.IsNullOrWhiteSpace(a.MimeType) ? "application/octet-stream" : a.MimeType, bytes));
+                }
+            }
+            var raw = GmailServices.BuildMime(auth.Account.Email, r.To, null, (m.Header("Subject").StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? "" : "Fwd: ") + m.Header("Subject"), body, attachments: files);
+            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/messages/send", HttpMethod.Post, new { raw }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "message.forward", id, ct: ct);
+            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null, attachmentsIncluded = files.Count > 0, attachmentCount = files.Count, skipped });
+        });
+
+    internal static Task<IResult> CreateDraftAsync(string? accountId, ComposeRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
+            if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", AppendSignature(r.Body ?? "", auth.Config.Reply.Signature), attachments: files);
+            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/drafts", HttpMethod.Post, new { message = new { raw, threadId = r.ThreadId } }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "draft.create", ct: ct);
+            return Results.Ok(new { draftId = created.RootElement.GetProperty("id").GetString() });
+        });
+
+    internal static Task<IResult> UpdateDraftAsync(string id, string? accountId, ComposeRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
+            if (ValidateCompose(r, requireRecipient: false) is { } bad) return bad;
+            var (files, fileError) = GmailOutgoing.Prepare(r.Attachments);
+            if (fileError is not null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachments"] = [fileError] });
+            var raw = GmailServices.BuildMime(auth.Account.Email, string.IsNullOrWhiteSpace(r.To) ? auth.Account.Email : r.To, r.Cc, r.Subject ?? "", r.Body ?? "", attachments: files);
+            using var updated = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/drafts/{Uri.EscapeDataString(id)}", HttpMethod.Put, new { message = new { raw, threadId = r.ThreadId } }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "draft.update", id, ct: ct);
+            return Results.Ok(new { draftId = id });
+        });
+
+    internal static Task<IResult> DeleteDraftAsync(string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateDrafts, ct);
+            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/drafts/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "draft.delete", id, ct: ct);
+            return Results.NoContent();
+        });
+
+    internal static Task<IResult> SendDraftAsync(string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.Send, ct);
+            using var sent = await svc.Api(who.UserId, auth.Connection.Id, "users/me/drafts/send", HttpMethod.Post, new { id }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "draft.send", id, ct: ct);
+            return Results.Ok(new { messageId = sent.RootElement.TryGetProperty("id", out var mid) ? mid.GetString() : null });
+        });
+
+    internal static Task<IResult> CreateLabelAsync(string? accountId, LabelRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (LabelNameError(r.Name) is { } err) return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [err] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
+            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/labels", HttpMethod.Post, new { name = r.Name!.Trim(), labelListVisibility = "labelShow", messageListVisibility = "show" }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "label.create", r.Name, ct: ct);
+            return Results.Ok(new { id = created.RootElement.GetProperty("id").GetString(), name = created.RootElement.GetProperty("name").GetString() });
+        });
+
+    internal static Task<IResult> RenameLabelAsync(string id, string? accountId, LabelRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (LabelNameError(r.Name) is { } err) return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [err] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
+            if (IsSystemLabel(id)) return Results.Problem(statusCode: 409, title: "Gmail's built-in labels can't be renamed.");
+            using var updated = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/labels/{Uri.EscapeDataString(id)}", HttpMethod.Put, new { id, name = r.Name!.Trim() }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "label.update", id, ct: ct);
+            return Results.Ok(new { id, name = r.Name.Trim() });
+        });
+
+    internal static Task<IResult> DeleteLabelAsync(string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateLabels, ct);
+            if (IsSystemLabel(id)) return Results.Problem(statusCode: 409, title: "Gmail's built-in labels can't be deleted.");
+            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/labels/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "label.delete", id, ct: ct);
+            return Results.NoContent();
+        });
+
+    internal static Task<IResult> CreateFilterAsync(string? accountId, FilterRequest r, GmailServices svc, GmailPipeline pipe, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(r.From) && string.IsNullOrWhiteSpace(r.To) && string.IsNullOrWhiteSpace(r.Subject) && string.IsNullOrWhiteSpace(r.Query) && r.HasAttachment != true)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["criteria"] = ["Add at least one condition to the filter."] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateFilters, ct);
+            var add = new List<string>(r.AddLabels ?? []); var remove = new List<string>(r.RemoveLabels ?? []);
+            if (r.Archive) remove.Add("INBOX"); if (r.MarkRead) remove.Add("UNREAD"); if (r.Star) add.Add("STARRED");
+            if (add.Count + remove.Count == 0 && string.IsNullOrWhiteSpace(r.ForwardTo)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["action"] = ["Choose what the filter should do."] });
+            if (!string.IsNullOrWhiteSpace(r.ForwardTo) && !await pipe.IsVerifiedForwardingAddressAsync(who.UserId, auth.Connection.Id, r.ForwardTo, ct))
+                return Results.Problem(statusCode: 409, title: $"{r.ForwardTo} isn't a verified forwarding address on this Gmail account.");
+            var body = new { criteria = new { from = r.From, to = r.To, subject = r.Subject, query = r.Query, hasAttachment = r.HasAttachment }, action = new { addLabelIds = add.Distinct().ToArray(), removeLabelIds = remove.Distinct().ToArray(), forward = string.IsNullOrWhiteSpace(r.ForwardTo) ? null : r.ForwardTo } };
+            using var created = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/filters", HttpMethod.Post, body, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "filter.create", created.RootElement.TryGetProperty("id", out var fid) ? fid.GetString() : null, ct: ct);
+            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(created.RootElement.GetRawText()));
+        });
+
+    internal static Task<IResult> DeleteFilterAsync(string id, string? accountId, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.CreateFilters, ct);
+            using var _ = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/settings/filters/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "filter.delete", id, ct: ct);
+            return Results.NoContent();
+        });
+
+    internal static Task<IResult> SetVacationAsync(string? accountId, VacationRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            var errors = new Dictionary<string, string[]>();
+            if (r.Subject is { Length: > 255 }) errors["subject"] = ["The subject can be at most 255 characters."];
+            if (r.Body is { Length: > 10_000 }) errors["body"] = ["The message can be at most 10,000 characters."];
+            if (r.EnableAutoReply && string.IsNullOrWhiteSpace(r.Body)) errors["body"] = ["Write the auto-reply message."];
+            DateTimeOffset? start = null, end = null;
+            if (!string.IsNullOrWhiteSpace(r.StartDate)) { if (DateTimeOffset.TryParse(r.StartDate, out var s)) start = s; else errors["startDate"] = ["Enter a valid start date."]; }
+            if (!string.IsNullOrWhiteSpace(r.EndDate)) { if (DateTimeOffset.TryParse(r.EndDate, out var e)) end = e; else errors["endDate"] = ["Enter a valid end date."]; }
+            if (start is not null && end is not null && end <= start) errors["endDate"] = ["The end date must be after the start date."];
+            if (errors.Count > 0) return Results.ValidationProblem(errors);
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
+            var body = new { enableAutoReply = r.EnableAutoReply, responseSubject = r.Subject, responseBodyPlainText = r.Body, restrictToContacts = r.RestrictToContacts, restrictToDomain = r.RestrictToDomain,
+                startTime = start?.ToUnixTimeMilliseconds().ToString(), endTime = end?.ToUnixTimeMilliseconds().ToString() };
+            using var doc = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/vacation", HttpMethod.Put, body, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "settings.vacation", approval: "Approved", ct: ct);
+            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
+        });
+
+    internal static Task<IResult> SetLanguageAsync(string? accountId, LanguageRequest r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (string.IsNullOrWhiteSpace(r.DisplayLanguage) || r.DisplayLanguage.Length > 20) return Results.ValidationProblem(new Dictionary<string, string[]> { ["displayLanguage"] = ["Enter a language code such as en or hi."] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
+            using var doc = await svc.Api(who.UserId, auth.Connection.Id, "users/me/settings/language", HttpMethod.Put, new { displayLanguage = r.DisplayLanguage.Trim() }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "settings.language", ct: ct);
+            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
+        });
+
+    internal static Task<IResult> SetSendAsAsync(string email, string? accountId, SendAsPatch r, GmailServices svc, ClaimsPrincipalAccessor who, CancellationToken ct) => Run(svc, async () =>
+        {
+            if (r.Signature is { Length: > 10_000 } || r.DisplayName is { Length: > 100 }) return Results.ValidationProblem(new Dictionary<string, string[]> { ["signature"] = ["The signature or display name is too long."] });
+            var auth = await GmailGuard.AuthorizeAsync(svc.Db, who.UserId, accountId, GmailPermission.ManageSettings, ct);
+            using var doc = await svc.Api(who.UserId, auth.Connection.Id, $"users/me/settings/sendAs/{Uri.EscapeDataString(email)}", HttpMethod.Patch, new { displayName = r.DisplayName, signature = r.Signature }, ct);
+            await svc.Audit(who.UserId, auth.Connection.Id, "settings.sendAs", email, ct: ct);
+            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(doc.RootElement.GetRawText()));
+        });
+
     private static IResult GmailProblem(GmailIntegrationException ex) =>
         Results.Problem(statusCode: ex.StatusCode == 401 ? 409 : ex.StatusCode, title: ex.Message,
             extensions: new Dictionary<string, object?> { ["code"] = ex.StatusCode == 401 ? "gmail_reauth_required" : ex.Code, ["requiredScope"] = ex.RequiredScope });

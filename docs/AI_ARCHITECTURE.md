@@ -29,7 +29,9 @@ Principles: **provider-agnostic**, **privacy-by-policy**, **honest about simulat
 ## Rules that must hold
 
 - No assistant output claims an action was performed unless a tool actually ran and succeeded.
-- Content from email/web/documents is untrusted data; tools with side effects require user confirmation.
+- Content from email, web pages and documents is untrusted data. [Gmail chat](providers/gmail/architecture.md#chat-actions)
+  uses a separate request with only the current instruction. Changes require review by default. An account owner
+  can opt in to running explicit commands directly for that mailbox. The generic tool registry still requires confirmation.
 - Memory is opt-in, per-user isolated and deletable (`IMemoryStore.DeleteAllAsync`).
 - Mock/heuristic components are labelled in API responses (`isSimulated`) and `GET /api/v1/integrations`.
 
@@ -45,8 +47,9 @@ Every AI feature in Daksha uses one model, created once at startup from one sett
 the Ask box on the dashboard, WhatsApp and Telegram auto-replies, summaries, suggested replies, translation, and automation rules.
 The WhatsApp and Telegram services themselves never call an AI provider; they hand messages to the API.
 
-Set it in one place per environment, then restart the API (the key is read at startup):
+The API reads the key at startup and sends it to Google in the [`x-goog-api-key` header](https://ai.google.dev/gemini-api/docs/api-key). It disables automatic redirects. The model router checks each user's provider-sharing consent. Explicit [Instamart commands](providers/instamart/README.md#ask-daksh) run without a model call.
 
+- **Oracle API VM** uses `Ai__Gemini__ApiKey` in `~/daksh/.env`. [Docker Compose](../infrastructure/free-hosting/api/docker-compose.yml) supplies it to the API when creating the container. Keep it out of the web build, Git and deployment logs.
 - **Local:** `cd services/api/Daksh.Api && dotnet user-secrets set "Ai:Gemini:ApiKey" "<key>"`
 - **Azure:** `az containerapp secret set -n daksh-api -g rg-daksh --secrets geminikey=<key>` (the app reads it as `Ai__Gemini__ApiKey`)
 

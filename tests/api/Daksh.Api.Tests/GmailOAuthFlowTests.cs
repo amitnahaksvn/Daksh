@@ -123,13 +123,16 @@ public class GmailOAuthFlowTests
     }
 
     // All outgoing HTTP is handled in memory. Fail on any unplanned provider call.
-    private sealed class FakeGoogle : HttpMessageHandler, IHttpClientFactory
+    internal sealed class FakeGoogle : HttpMessageHandler, IHttpClientFactory
     {
         public string TestSecret { get; } = Guid.NewGuid().ToString("N");
         public string Refresh { get; } = Guid.NewGuid().ToString("N");
         public string? Challenge { get; set; }
         public bool Partial, Refreshed, Revoked, Deleted;
-        public int Sends;
+        public int Sends, Writes;
+        public string[] Matches = [];
+        public string LastRaw = "";
+        public bool FailSend;
         public HttpClient CreateClient(string name) => new(this, false) { BaseAddress = new Uri($"https://{name}.invalid/") };
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -153,7 +156,7 @@ public class GmailOAuthFlowTests
                 case "/users/me/profile": return Json(new { emailAddress = "fictional@example.test" });
                 case "/users/me/messages":
                     Assert.True(request.Headers.Authorization?.Parameter == "refreshed");
-                    return Json(new { messages = Array.Empty<object>() });
+                    return Json(new { messages = Matches.Select(id => new { id }) });
                 case "/users/me/messages/demo":
                     if (request.Method == HttpMethod.Delete)
                     {
@@ -170,12 +173,35 @@ public class GmailOAuthFlowTests
                 case "/users/me/messages/send":
                     Assert.Equal(HttpMethod.Post, request.Method);
                     Sends++;
+                    LastRaw = (await request.Content!.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("raw").GetString()!;
+                    if (FailSend) return new HttpResponseMessage(HttpStatusCode.BadGateway);
                     return Json(new { id = "sent" });
                 case "/users/me/drafts":
+                case "/users/me/drafts/demo":
+                case "/users/me/drafts/send":
+                case "/users/me/messages/demo/trash":
+                case "/users/me/messages/demo/untrash":
+                case "/users/me/labels/demo":
+                case "/users/me/settings/filters/demo":
+                case "/users/me/settings/vacation":
+                case "/users/me/settings/language":
+                case "/users/me/settings/sendAs/fictional%40example.test":
+                case "/users/me/settings/sendAs/fictional@example.test":
                 case "/users/me/messages/demo/modify":
                 case "/users/me/labels":
                 case "/users/me/settings/filters":
-                    Assert.Equal(HttpMethod.Post, request.Method);
+                    if (request.Method == HttpMethod.Get)
+                    {
+                        return request.RequestUri.AbsolutePath switch
+                        {
+                            "/users/me/labels" => Json(new { labels = new[] { new { id = "demo", type = "user", name = "Offline" } } }),
+                            "/users/me/drafts" => Json(new { drafts = new[] { new { id = "demo" } } }),
+                            "/users/me/drafts/demo" => Json(new { message = new { id = "version1", threadId = "t1", payload = new { headers = new[] { new { name = "To", value = "draft@example.test" }, new { name = "Subject", value = "Draft" } } } } }),
+                            "/users/me/settings/filters" => Json(new { filter = Array.Empty<object>() }),
+                            _ => throw new InvalidOperationException("Unexpected GET")
+                        };
+                    }
+                    Writes++;
                     return Json(new { id = "demo", name = "Offline" });
                 case "/revoke":
                     Revoked = form["token"] == Refresh;

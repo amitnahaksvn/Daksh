@@ -24,7 +24,7 @@ public sealed class GeminiChatClient(HttpClient http, string apiKey, string mode
         var request = new GeminiRequest(
             string.IsNullOrWhiteSpace(systemText) ? null : new GeminiSystemInstruction([new GeminiPart(systemText)]),
             contents);
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent";
 
         // 429 (rate limited) and 503 (momentarily overloaded) are the two errors Gemini's free tier returns
         // under normal, expected load — both are worth one short retry instead of failing the whole turn.
@@ -32,12 +32,15 @@ public sealed class GeminiChatClient(HttpClient http, string apiKey, string mode
         var attempt = 0;
         while (true)
         {
-            res = await http.PostAsJsonAsync(url, request, cancellationToken);
+            // Keep the VM's key out of request URLs and create a fresh message for each retry.
+            using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(request) };
+            message.Headers.Add("x-goog-api-key", apiKey);
+            res = await http.SendAsync(message, cancellationToken);
             if (res.IsSuccessStatusCode) break;
             var transient = res.StatusCode is System.Net.HttpStatusCode.TooManyRequests or System.Net.HttpStatusCode.ServiceUnavailable;
             if (!transient || attempt >= 2)
             {
-                res.EnsureSuccessStatusCode();
+                using (res) res.EnsureSuccessStatusCode();
                 break; // unreachable — EnsureSuccessStatusCode always throws here
             }
             res.Dispose();

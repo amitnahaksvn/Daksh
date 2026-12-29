@@ -9,8 +9,8 @@ using MongoDB.Driver;
 
 namespace Daksh.Api.Modules;
 
-public sealed record SendMessageRequest(string? Message, Guid? ConversationId);
-public sealed record AssistantReply(Guid ConversationId, Guid MessageId, string Reply, string Provider, bool IsSimulated, IReadOnlyList<string>? Sources = null);
+public sealed record SendMessageRequest(string? Message, Guid? ConversationId, string? GmailAccountId = null);
+public sealed record AssistantReply(Guid ConversationId, Guid MessageId, string Reply, string Provider, bool IsSimulated, IReadOnlyList<string>? Sources = null, GmailReview? GmailReview = null);
 public sealed record ConversationSummary(Guid Id, DateTimeOffset CreatedAt, int MessageCount, string? Title = null);
 public sealed record MessageDto(Guid Id, string Role, string Content, DateTimeOffset CreatedAt);
 
@@ -36,12 +36,13 @@ public sealed class AssistantMessageDoc
     public required string UserId { get; set; }
     public required string Role { get; set; }
     public required string Content { get; set; }
+    [BsonIgnoreIfDefault] public bool LocalOnly { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>
 /// The Ask box. A question goes to the AI model together with whatever the owner's connected apps hold that is relevant to it
-/// (recent chats, a named person's messages, the inbox, open tasks), gathered read-only for that one question. The owner must have
+/// (recent chats, a named person's messages, the inbox, open tasks), gathered for that one question. Gmail commands are planned separately from untrusted app data. The owner must have
 /// allowed the AI provider to see their data first; every question is logged (which apps were looked at, never their contents).
 /// </summary>
 public static class AssistantModule
@@ -52,17 +53,22 @@ public static class AssistantModule
     {
         var g = app.MapGroup("/api/v1/assistant").RequireAuthorization(AuthSetup.UserScheme).WithTags("Assistant");
         g.MapPost("/messages", SendAsync).Validate<SendMessageRequest>();
+        g.MapPost("/gmail/{id:guid}", (Guid id, GmailDecision decision, GmailChat chat, CancellationToken ct) => chat.Decide(id, decision, ct));
         g.MapGet("/conversations", ListConversationsAsync);
         g.MapGet("/conversations/{id:guid}/messages", ListMessagesAsync);
         g.MapDelete("/conversations/{id:guid}", DeleteConversationAsync);
     }
 
-    private static async Task<IResult> SendAsync(SendMessageRequest req, IMongoDatabase db, ClaimsPrincipalAccessor who, IAssistantOrchestrator orchestrator,
+    private static async Task<IResult> SendAsync(SendMessageRequest req, HttpContext http, IMongoDatabase db, ClaimsPrincipalAccessor who, IAssistantOrchestrator orchestrator,
         ISecretProtector protector, IConfiguration config, IHttpClientFactory clients, ILoggerFactory loggers, CancellationToken ct)
     {
         var logger = loggers.CreateLogger("Assistant");
         var privacy = await PrivacyStore.GetAsync(db, who.UserId, ct);
-        if (!privacy.AllowProviderDataSharing)
+        var question = req.Message!.Trim();
+        if (req.GmailAccountId != null && !MongoDB.Bson.ObjectId.TryParse(req.GmailAccountId, out _))
+            return Results.Problem(statusCode: 400, title: "Choose a valid Gmail account.");
+        var localShop = InstamartModule.Available(http) && InstamartService.IsCommand(question);
+        if (!localShop && !privacy.AllowProviderDataSharing)
             return Results.Problem(statusCode: 403, title: "To answer, Daksha needs to send your question (and the app data it uses) to its AI provider. Allow that to continue.",
                 extensions: new Dictionary<string, object?> { ["code"] = ConsentCode });
 
@@ -76,8 +82,23 @@ public static class AssistantModule
             conversationId = created.Id;
         }
 
-        var question = req.Message!.Trim();
-        var history = (await messages.Find(m => m.ConversationId == conversationId && m.UserId == who.UserId).SortByDescending(m => m.CreatedAt).Limit(12).ToListAsync(ct))
+        if (localShop)
+        {
+            var reply = await http.RequestServices.GetRequiredService<InstamartService>().Chat(who.UserId, "ask:" + conversationId, question, ct);
+            return await RecordAsync(new AssistantResult(reply, "Instamart", reply.StartsWith("Instamart demo", StringComparison.Ordinal), 0, 0, [], []), ["Swiggy Instamart"]);
+        }
+        if (GmailChatPlanner.Candidate(question))
+        {
+            GmailChatTurn? turn;
+            try { turn = await http.RequestServices.GetRequiredService<GmailChat>().TryRun(question, req.GmailAccountId, conversationId, orchestrator, ct); }
+            catch (HttpRequestException ex)
+            {
+                var (title, code) = DescribeAiFailure(ex);
+                return Results.Problem(statusCode: 502, title: title, extensions: new Dictionary<string, object?> { ["code"] = code });
+            }
+            if (turn != null) return await RecordAsync(turn.Result, ["Gmail"], turn.Review, turn.PrivateRead);
+        }
+        var history = (await messages.Find(m => m.ConversationId == conversationId && m.UserId == who.UserId && !m.LocalOnly).SortByDescending(m => m.CreatedAt).Limit(12).ToListAsync(ct))
             .OrderBy(m => m.CreatedAt).Select(m => (m.Role, m.Content)).ToList();
 
         AssistantContextResult context;
@@ -85,7 +106,7 @@ public static class AssistantModule
             accountId => GmailIntegrationModule.RecentForAssistantAsync(who.UserId, accountId, "in:inbox newer_than:7d", 10, db, protector, config, clients, ct), ct,
             (accountId, messageId) => GmailIntegrationModule.ReadBodyForAssistantAsync(who.UserId, accountId, messageId, db, protector, config, clients, ct),
             q => MicrosoftAssistant.BuildAsync(db, protector, config, clients, who.UserId, q, ct),
-            workspace: q => WorkspaceAssistant.BuildAsync(db, protector, config, clients, who.UserId, q, ct)); }
+            workspace: q => WorkspaceAssistant.BuildAsync(db, protector, config, clients, who.UserId, q, ct), gmailAccountId: req.GmailAccountId); }
         catch (Exception ex) { logger.LogWarning(ex, "Could not gather app data for the assistant; answering without it"); context = new AssistantContextResult("", []); }
 
         AssistantResult result;
@@ -97,14 +118,20 @@ public static class AssistantModule
             return Results.Problem(statusCode: 502, title: title, extensions: new Dictionary<string, object?> { ["code"] = code });
         }
 
-        var now = DateTime.UtcNow;
-        var userDoc = new AssistantMessageDoc { ConversationId = conversationId, UserId = who.UserId, Role = "user", Content = question, CreatedAt = now };
-        var replyDoc = new AssistantMessageDoc { ConversationId = conversationId, UserId = who.UserId, Role = "assistant", Content = result.Text, CreatedAt = now.AddMilliseconds(1) };
-        await messages.InsertManyAsync([userDoc, replyDoc], cancellationToken: ct);
-        await AuditStore.WriteAsync(db, who.UserId, "assistant.ask", "assistant", conversationId,
-            context.Sources.Count == 0 ? "Answered without looking at any connected app" : "Looked at: " + string.Join(", ", context.Sources), ct);
+        return await RecordAsync(result, context.Sources);
 
-        return Results.Ok(new AssistantReply(Guid.Parse(conversationId), Guid.Parse(replyDoc.Id), result.Text, result.Model, result.IsSimulated, context.Sources));
+        async Task<IResult> RecordAsync(AssistantResult answer, IReadOnlyList<string> sources, GmailReview? review = null, bool privateRead = false)
+        {
+            var now = DateTime.UtcNow;
+            // Don't re-share old Gmail results after account access or AI sharing changes.
+            var localOnly = localShop || sources.Contains("Gmail");
+            var userDoc = new AssistantMessageDoc { ConversationId = conversationId, UserId = who.UserId, Role = "user", Content = question, LocalOnly = localOnly, CreatedAt = now };
+            var replyDoc = new AssistantMessageDoc { Id = (review?.Id ?? Guid.NewGuid()).ToString(), ConversationId = conversationId, UserId = who.UserId, Role = "assistant", Content = privateRead ? "Gmail results were displayed for this turn." : answer.Text, LocalOnly = localOnly, CreatedAt = now.AddMilliseconds(1) };
+            await messages.InsertManyAsync([userDoc, replyDoc], cancellationToken: ct);
+            await AuditStore.WriteAsync(db, who.UserId, "assistant.ask", "assistant", conversationId,
+                sources.Count == 0 ? "Answered without looking at any connected app" : "Looked at: " + string.Join(", ", sources), ct);
+            return Results.Ok(new AssistantReply(Guid.Parse(conversationId), Guid.Parse(replyDoc.Id), answer.Text, answer.Model, answer.IsSimulated, sources, review));
+        }
     }
 
     /// <summary>Turns an AI provider failure into something a person can act on.</summary>
