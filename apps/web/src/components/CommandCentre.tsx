@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { api, type AuditEvent, type DashboardApp, type ReminderDto, type TaskDto } from "@/lib/api";
+import { GmailChatReview } from "./GmailChatReview";
+import { api, type AssistantReply, type AuditEvent, type DashboardApp, type ReminderDto, type TaskDto } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 import { buildNeedsYou, buildPulse, buildToday, isView, nextUp, relativeTime, VIEW_KEY, type DashboardView, type NeedsItem, type PendingWithConnection } from "@/lib/commandCentre";
 import { Chip, tileClass } from "@/components/ui";
@@ -37,14 +38,14 @@ const btn2 = "rounded-full border border-line px-3.5 py-2 text-xs font-semibold 
 function AskBar() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<{ reply: string; simulated: boolean } | null>(null);
+  const [answer, setAnswer] = useState<AssistantReply | null>(null);
   const [error, setError] = useState("");
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const message = text.trim();
     if (!message || busy) return;
     setBusy(true); setError("");
-    try { const r = await api.sendMessage(message); setAnswer({ reply: r.reply, simulated: r.isSimulated }); setText(""); }
+    try { const r = await api.sendMessage(message); setAnswer(r); setText(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Daksha could not answer."); }
     finally { setBusy(false); }
   }
@@ -58,8 +59,10 @@ function AskBar() {
       {error && <p role="alert" className="rounded-2xl bg-danger-bg px-4 py-2 text-sm text-danger">{error}</p>}
       {answer && (
         <div className={`p-4 text-sm ${tileClass}`} role="status">
-          <div className="mb-1 flex items-center gap-2"><span className="font-semibold">Daksha</span>{answer.simulated && <Chip>simulated</Chip>}</div>
+          <div className="mb-1 flex items-center gap-2"><span className="font-semibold">Daksha</span>{answer.isSimulated && <Chip>simulated</Chip>}</div>
           <p className="whitespace-pre-wrap">{answer.reply}</p>
+          {answer.gmailReview && <GmailChatReview key={answer.gmailReview.id} review={answer.gmailReview}
+            onDone={(reply) => setAnswer((old) => old?.messageId === answer.messageId ? { ...old, reply, gmailReview: null } : old)} />}
         </div>
       )}
     </div>

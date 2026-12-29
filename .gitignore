@@ -34,6 +34,10 @@ apps/mobile/android/key.properties
 appsettings.Local.json
 secrets.json
 google-services.json
+client_secret*.json
+google-oauth*.json
+gmail-oauth*.json
+gmail.env
 GoogleService-Info.plist
 # Editors / OS
 .idea/

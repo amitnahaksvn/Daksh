@@ -42,6 +42,7 @@ const APP_META: Record<string, { priority: Priority; description: string }> = {
   "sms-twilio": { priority: "Medium", description: "Send and receive SMS through a Twilio number." },
   gmail: { priority: "High", description: "Read, search and send email from your Gmail inbox." },
   amazon: { priority: "Medium", description: "Sign in once, then say what you want and Daksha adds it to your Amazon cart. You check the cart and pay on Amazon yourself." },
+  "swiggy-instamart": { priority: "Medium", description: "Shop groceries, manage your basket and view recent orders." },
   flipkart: { priority: "Medium", description: "Sign in once, then say what you want and Daksha adds it to your Flipkart cart. You check the cart and pay on Flipkart yourself." },
   "microsoft-outlook": { priority: "High", description: "Read, search and send Outlook email. One Microsoft sign-in also covers Calendar, OneDrive and Azure DevOps." },
   "yahoo-mail": { priority: "Low", description: "Connect a Yahoo Mail inbox via IMAP/SMTP." },
@@ -473,6 +474,8 @@ function AppsPageContent({ apps }: { apps: AppCatalogEntry[] }) {
   const { state: shopping, reload: reloadShopping } = useApi(() => api.shoppingStores());
   const shoppingStatus = (key: string): ConnectionStatusValue | undefined =>
     shopping.status !== "ready" ? undefined : shopping.data.find((s) => s.key === key)?.connected ? "Connected" : "NotConnected";
+  const { state: instamart } = useApi(() => apps.some(a => a.integrationKey === "swiggy-instamart")
+    ? api.appDetail("swiggy-instamart") : Promise.resolve(null));
   const SHOPPING_KEYS = ["amazon", "flipkart"];
   // Microsoft sends the browser back here after sign-in (?microsoft=connected or ?error=...).
   const [microsoftNotice] = useState<string | null>(() => {
@@ -530,6 +533,7 @@ function AppsPageContent({ apps }: { apps: AppCatalogEntry[] }) {
       : key === "slack" ? slackStatus
       : key in ONE_APPS ? oneAppStatuses[key as OneAppKey]
       : isProviderAppKey(key) ? (providerDetail.status === "ready" ? (providerDetail.data[key] ? "Connected" : "NotConnected") : undefined)
+      : key === "swiggy-instamart" ? (instamart.status === "ready" ? instamart.data?.connection?.status ?? "NotConnected" : undefined)
       : SHOPPING_KEYS.includes(key) ? shoppingStatus(key) : undefined;
   const configureFor = (key: string): (() => void) | undefined =>
     key === "whatsapp" ? () => setWhatsAppOpen(true) : key === "telegram" ? () => setTelegramOpen(true) : key === "gmail" ? () => setGmailOpen(true) : key === "google-calendar" ? () => router.push("/calendar")
@@ -537,6 +541,7 @@ function AppsPageContent({ apps }: { apps: AppCatalogEntry[] }) {
       : GOOGLE_WORKSPACE_KEYS.includes(key) ? () => setGoogleOpen(true) : key === "slack" ? () => setSlackOpen(true)
       : key in ONE_APPS ? () => setOneAppOpen(key as OneAppKey)
       : isProviderAppKey(key) ? () => setProviderOpen(key)
+      : key === "swiggy-instamart" ? () => router.push("/apps/swiggy-instamart")
       : SHOPPING_KEYS.includes(key) ? () => setShoppingKey(key) : undefined;
   // Every app that works today (enabled), gathered at the top of the page: connected ones first, then the rest of the live apps.
   const showEnabledTop = category === "All" && !query;

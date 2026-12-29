@@ -42,7 +42,7 @@ export type GmailConfig = {
     enabled: boolean; allowedExtensions: string[]; excludedExtensions: string[]; maxSizeMb: number; maxTotalStorageMb: number; aiAnalysis: boolean;
     autoClassify: boolean; detectDuplicates: boolean; retentionDays: number; deleteProcessedCopies: boolean;
   };
-  permissions: { profile: string; overrides: Record<string, boolean> };
+  permissions: { profile: string; overrides: Record<string, boolean>; chatMode?: "Off" | "Review" | "Direct"; chatDenied?: string[] };
   privacy: { storeSnippets: boolean; retentionDays: number };
 };
 

@@ -87,7 +87,13 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+export type GmailReview = {
+  id: string; action: string; label: string; account: string; target: string;
+  to?: string | null; subject?: string | null; body?: string | null;
+  editTo: boolean; editSubject: boolean; editBody: boolean; expiresAtUtc: string; needsFiles?: boolean;
+};
 export type AssistantReply = {
+  gmailReview?: GmailReview | null;
   conversationId: string;
   messageId: string;
   reply: string;
@@ -363,7 +369,8 @@ export type GmailMessageSummary = {
   date: string | null;
 };
 export type GmailMessagePage = { messages: GmailMessageSummary[]; nextPageToken: string | null };
-export type GmailMessage = { id: string; from: string; to: string; subject: string; date: string; body: string; html: string | null };
+export type GmailMessage = { id: string; from: string; to: string; subject: string; date: string; body: string; html: string | null; replyTo?: string | null };
+export type GmailCompose = { to: string; subject: string; body: string; attachments?: { fileName: string; mimeType: string; data: string }[] };
 export type GmailSettings = { signature: string; showImages: boolean; dashboardCount: number; dashboardQuery: string; showOnDashboard: boolean };
 export type GmailSettingsUpdate = Partial<Pick<GmailSettings, "signature" | "showImages" | "dashboardCount" | "dashboardQuery">>;
 export type DashboardApp = {
@@ -524,8 +531,10 @@ export type WhatsAppPendingReply = { id: string; chatId: string; chatName: strin
 const json = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const api = {
-  sendMessage: (message: string, conversationId?: string) =>
-    apiFetch<AssistantReply>("/api/v1/assistant/messages", json({ message, conversationId })),
+  sendMessage: (message: string, conversationId?: string, gmailAccountId?: string) =>
+    apiFetch<AssistantReply>("/api/v1/assistant/messages", json({ message, conversationId, gmailAccountId })),
+  decideGmail: (id: string, decision: { confirm: boolean; to?: string; subject?: string; body?: string; attachments?: GmailCompose["attachments"] }) =>
+    apiFetch<{ reply: string }>(`/api/v1/assistant/gmail/${encodeURIComponent(id)}`, json(decision)),
   conversations: () => apiFetch<ConversationSummary[]>("/api/v1/assistant/conversations"),
   messages: (id: string) => apiFetch<ChatMessage[]>(`/api/v1/assistant/conversations/${id}/messages`),
   deleteConversation: (id: string) => apiFetch<void>(`/api/v1/assistant/conversations/${id}`, { method: "DELETE" }),
@@ -715,7 +724,14 @@ export const api = {
     return apiFetch<GmailMessagePage>(`/api/integrations/gmail/messages?${params.toString()}`);
   },
   gmailMessage: (id: string) => apiFetch<GmailMessage>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}`),
-  sendGmailMessage: (message: { to: string; subject: string; body: string; attachments?: { fileName: string; mimeType: string; data: string }[] }) =>
+  saveGmailDraft: (message: GmailCompose) => apiFetch<{ draftId: string }>("/api/integrations/gmail/drafts", json(message)),
+  replyGmail: (id: string, message: GmailCompose) =>
+    apiFetch<{ messageId: string }>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}/reply`, json({ body: message.body, attachments: message.attachments, send: true, replyAll: false })),
+  forwardGmail: (id: string, message: GmailCompose, includeAttachments: boolean) =>
+    apiFetch<{ skipped: string[] }>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}/forward`, json({ to: message.to, note: message.body, attachments: message.attachments, includeAttachments })),
+  permanentlyDeleteGmail: (id: string) =>
+    apiFetch<{ id: string }>(`/api/integrations/gmail/messages/${encodeURIComponent(id)}?confirm=true`, { method: "DELETE" }),
+  sendGmailMessage: (message: GmailCompose) =>
     apiFetch<{ messageId: string | null }>("/api/integrations/gmail/messages", json(message)),
   connectTelegram: (which: AccountChoice = {}) => apiFetch<ConnectResponse>(`/api/integrations/telegram/connect${accountQuery(which)}`, { method: "POST" }),
   telegramState: (connectionId: string) => apiFetch<TelegramLoginState>(`/api/integrations/telegram/${connectionId}/state`),

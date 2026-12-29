@@ -33,6 +33,13 @@ Dependency direction: `Api, Worker -> Integrations -> Ai` and `Api, Worker -> Do
 
 Client -> API -> load user's privacy settings -> `IAssistantOrchestrator` -> model reply -> save messages + audit event -> client.
 
+The [Gmail command path](providers/gmail/architecture.md#chat-actions) isolates requests from mailbox content.
+The API validates the selected mailbox and runs the connector directly or returns a short-lived review to the web client.
+
+## Instamart
+
+[Instamart](providers/instamart/README.md) uses the API's MongoDB-backed AppConnections and encrypted per-user sessions. The web workspace and explicit grocery commands share cart validation. These commands run locally before list parsing or model dispatch. A separate client calls Swiggy's hosted MCP service only for linked Swiggy sessions and sign-in. Demo data stays local. [Hosted sign-in](providers/instamart/README.md#oracle-api-vm) is opt-in and uses the Oracle API VM's existing environment file and encryption keys. Pending sign-ins and cart locks require a single API process.
+
 ## Deployment
 
 Containers for API and worker (`infrastructure/docker`), PostgreSQL, static/Node hosting for web, store builds for mobile.

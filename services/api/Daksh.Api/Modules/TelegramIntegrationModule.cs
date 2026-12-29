@@ -469,7 +469,7 @@ public static class TelegramIntegrationModule
                 var asp = askScope.ServiceProvider;
                 confirmation = await SelfAssistant.HandleAsync(db, asp.GetRequiredService<IAssistantOrchestrator>(), asp.GetRequiredService<ISecretProtector>(), config,
                     asp.GetRequiredService<IHttpClientFactory>(), connection.UserId, stored.Text, loggers.CreateLogger("SelfAssistant"), CancellationToken.None,
-                    messenger: new TelegramSelfMessenger(db, asp.GetRequiredService<TelegramIntegrationProvider>(), connection));
+                    messenger: new TelegramSelfMessenger(db, asp.GetRequiredService<TelegramIntegrationProvider>(), connection), request: http, channel: "tg:" + connection.Id);
             }
             if (confirmation is not null)
             {

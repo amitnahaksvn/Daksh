@@ -15,12 +15,12 @@ public static class GmailScopes
     public const string Modify = "https://www.googleapis.com/auth/gmail.modify";
     public const string Labels = "https://www.googleapis.com/auth/gmail.labels";
     public const string SettingsBasic = "https://www.googleapis.com/auth/gmail.settings.basic";
-    /// <summary>Google Calendar: view and create events. Asked for in the same Google sign-in as Gmail so one approval covers both.</summary>
+    /// <summary>Only requested by a Calendar connection.</summary>
     public const string Calendar = "https://www.googleapis.com/auth/calendar.events";
     /// <summary>Only scope that allows permanent deletion. Restricted: needs Google security assessment.</summary>
     public const string Full = "https://mail.google.com/";
 
-    /// <summary>What accounts connected before Calendar was added have: read + send. New sign-ins also ask for <see cref="Calendar"/>.</summary>
+    /// <summary>Basic Gmail sign-in and legacy accounts without scope tracking.</summary>
     public static readonly string[] Base = [ReadOnly, Send];
 
     /// <summary>Optional feature groups the UI can request, and the single scope each one adds.</summary>
@@ -43,11 +43,17 @@ public static class GmailScopes
     public static readonly string[] WorkspaceWrite =
         ["https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/documents", "https://www.googleapis.com/auth/spreadsheets"];
 
-    /// <summary>Space-delimited scope string for the base scopes plus the requested feature groups. Unknown names are ignored.</summary>
+    // The full mail scope includes permanent deletion but does not authorize filter edits.
+    // Keep "full" as the existing single-permission upgrade for permanent deletion.
+    public const string FullGmail = "gmail_full";
+
+    /// <summary>Space-delimited scopes. Ignore unknown groups. Never implicitly ask for Calendar or Drive.</summary>
     public static string ForFeatures(string? features)
     {
-        var scopes = new List<string>(Base) { Calendar }; // every new sign-in also asks for Calendar; Google lets the user untick it
-        foreach (var name in (features ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var names = (features ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var scopes = names.Contains(FullGmail, StringComparer.OrdinalIgnoreCase)
+            ? new List<string> { Full, SettingsBasic } : new List<string>(Base);
+        foreach (var name in names)
             if (Features.TryGetValue(name, out var scope) && !scopes.Contains(scope)) scopes.Add(scope);
             else if (name.Equals("workspace_write", StringComparison.OrdinalIgnoreCase))
                 foreach (var w in WorkspaceWrite) if (!scopes.Contains(w)) scopes.Add(w);
@@ -61,7 +67,7 @@ public static class GmailScopes
     public static bool Satisfies(IEnumerable<string> granted, string required)
     {
         var set = new HashSet<string>(granted, StringComparer.Ordinal);
-        if (set.Contains(required) || (set.Contains(Full) && required.StartsWith("https://www.googleapis.com/auth/gmail.", StringComparison.Ordinal))) return true; // full Gmail access covers Gmail scopes only
+        if (set.Contains(required) || (set.Contains(Full) && required is ReadOnly or Send or Compose or Modify or Labels)) return true;
         // A write permission includes reading the same kind of file (Drive's full scope, or Docs/Sheets edit rights).
         var implied = required switch
         {
@@ -72,7 +78,8 @@ public static class GmailScopes
             _ => null,
         };
         if (implied is not null && set.Contains(implied)) return true;
-        return set.Contains(Modify) && required is ReadOnly or Send or Compose or Labels;
+        return (set.Contains(Modify) && required is ReadOnly or Send or Compose or Labels)
+            || (set.Contains(Compose) && required == Send);
     }
 
     public static string Describe(string scope) => scope switch
@@ -83,7 +90,7 @@ public static class GmailScopes
         Compose => "Create, edit and send drafts.",
         Modify => "Archive, trash, star, mark read/unread and label messages.",
         Labels => "Create, rename and delete Gmail labels.",
-        SettingsBasic => "Read and change Gmail filters, vacation responder and forwarding.",
+        SettingsBasic => "Read and change Gmail filters, signatures and vacation responder.",
         "https://www.googleapis.com/auth/drive.readonly" => "See and search your Google Drive files.",
         "https://www.googleapis.com/auth/documents.readonly" => "Read your Google Docs.",
         "https://www.googleapis.com/auth/spreadsheets.readonly" => "Read your Google Sheets.",
@@ -307,6 +314,9 @@ public sealed class AttachmentConfig
 public sealed class PermissionConfig
 {
     public string Profile { get; set; } = GmailProfiles.Assisted;
+    // Chat can narrow the connector's permissions. A manual action never consults these two settings.
+    public string ChatMode { get; set; } = "Review";
+    public List<string> ChatDenied { get; set; } = [];
     /// <summary>permission → forced allow/deny. Overrides the profile either way.</summary>
     public Dictionary<string, bool> Overrides { get; set; } = [];
 }
@@ -430,6 +440,9 @@ public static class GmailConfigValidator
         c.Attachments.ExcludedExtensions = CleanExt(c.Attachments.ExcludedExtensions);
 
         if (!GmailProfiles.Names.Contains(c.Permissions.Profile)) Err("permissions.profile", "Choose Read Only, Assisted or Autonomous.");
+        if (c.Permissions.ChatMode is not ("Off" or "Review" or "Direct")) Err("permissions.chatMode", "Choose a Gmail chat mode.");
+        if (c.Permissions.ChatDenied is null || c.Permissions.ChatDenied.Any(k => !GmailPermission.All.Contains(k)))
+            Err("permissions.chatDenied", "Unknown Gmail chat permission.");
         c.Permissions.Overrides = c.Permissions.Overrides.Where(kv => GmailPermission.All.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         c.Privacy.RetentionDays = Math.Clamp(c.Privacy.RetentionDays, 1, 3650);
@@ -450,7 +463,7 @@ public sealed record GmailAuthorized(IntegrationConnection Connection, GmailAcco
 
 public static class GmailGuard
 {
-    public static async Task<GmailAuthorized> AuthorizeAsync(IMongoDatabase db, string userId, string? accountId, string permission, CancellationToken ct)
+    public static async Task<GmailAuthorized> AuthorizeAsync(IMongoDatabase db, string userId, string? accountId, string permission, CancellationToken ct, bool readsMessage = false)
     {
         var connection = await GmailIntegrationModule.ResolveConnectionAsync(db, userId, accountId, ct)
             ?? throw new GmailIntegrationException(409, "Connect a Gmail account to continue.", "not_connected");
@@ -459,17 +472,26 @@ public static class GmailGuard
             throw new GmailIntegrationException(409, "This Gmail account is disabled in Daksha. Enable it in Gmail settings.", "account_disabled");
         var config = await GmailIntegrationModule.LoadConfigAsync(db, userId, connection.Id, ct);
 
+        var auth = new GmailAuthorized(connection, account, config);
+        if (readsMessage || permission is GmailPermission.Search or GmailPermission.ReadAttachments or GmailPermission.Reply or GmailPermission.Forward)
+            Require(auth, GmailPermission.Read);
+        Require(auth, permission);
+        return auth;
+    }
+
+    internal static void Require(GmailAuthorized auth, string permission)
+    {
+        var config = auth.Config;
         if (!GmailPermissionPolicy.IsAllowed(config.Permissions.Profile, config.Permissions.Overrides, permission))
             throw new GmailIntegrationException(403,
                 $"Daksha is not allowed to {GmailPermission.Label(permission)} on this account ({config.Permissions.Profile} profile). Change the permission in Gmail Security settings.",
                 "permission_denied");
 
         var scope = GmailPermission.RequiredScope(permission);
-        if (scope is not null && !GmailScopes.Satisfies(GmailScopes.Parse(account.GrantedScopes), scope))
+        if (scope is not null && !GmailScopes.Satisfies(GmailScopes.Parse(auth.Account.GrantedScopes), scope))
             throw new GmailIntegrationException(403,
                 $"Google hasn't been asked for permission to {GmailPermission.Label(permission)} yet. Approve it to continue.",
                 "scope_upgrade_required", scope);
-        return new GmailAuthorized(connection, account, config);
     }
 }
 

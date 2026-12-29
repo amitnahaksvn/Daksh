@@ -8,14 +8,15 @@ Legend: ✅ implemented and unit-tested · 🟡 partial · ⚙️ needs external
 | OAuth (PKCE, state, encrypted tokens, refresh, revoke, incremental scopes) | ✅ ⚙️ | Needs Google credentials; verification for public use |
 | Backend permission enforcement (profiles + overrides + scope check) | ✅ | |
 | Audit log with filters | ✅ | |
-| Read, search (builder + saved), threads, drafts, reply/forward (threaded), labels, archive/trash/restore/star/read | ✅ ⚙️ | Not run against live Gmail |
+| Read, search (builder + saved), threads, drafts, reply/forward (threaded), labels, archive/trash/restore/star/read | ✅ ⚙️ | Automated tests use a simulated provider |
 | Filters, vacation, language, send-as signature | ✅ ⚙️ | Needs `settings` scope |
 | Forwarding addresses / auto-forwarding / IMAP / POP | 🟡 | Read-only |
-| Permanent delete | ✅ ⚙️ | Needs restricted scope + override + confirm |
-| Sync: initial, incremental, resync, dedupe, retry/backoff, dead letters | ✅ | Unit-tested pieces; engine not run live |
+| Permanent delete | ✅ ⚙️ | Requires a restricted scope and explicit override. Direct mode requires an explicit permanent deletion command. |
+| Gmail in web chat | ✅ ⚙️ | [Per-account actions](README.md#gmail-in-chat), reviews and direct commands. Tested with a simulated AI and Gmail service. |
+| Sync: initial, incremental, resync, dedupe, retry/backoff, dead letters | ✅ | Automated coverage includes skipped sync |
 | Pub/Sub push + watch renewal + reconciliation | ✅ ⚙️ | Needs topic/subscription |
 | AI classification, summaries, action items, deadlines, injection guard, corrections | 🟡 | Heuristic, English only; no LLM |
-| AI model/language selection, external providers | ❌ | No AI layer to connect |
+| AI model/language selection, external providers | 🟡 | Chat uses the configured provider. Background classification stays local. |
 | Rules engine, test/preview/run/history, confirmation for destructive | ✅ | |
 | Auto-reply policy, drafts, gated auto-send, limits, one per thread | ✅ | Template text, not model-written |
 | Follow-ups (track, due, snooze, draft, complete, ignore, notify once) | ✅ | Never auto-sent |
@@ -27,4 +28,5 @@ Legend: ✅ implemented and unit-tested · 🟡 partial · ⚙️ needs external
 | Manage popup UI (simple tabs + 10 control-centre tabs, unsaved-changes guard, version conflicts) | ✅ | |
 | Docs | ✅ | This folder |
 
-Verification at time of writing: backend build ✅; 108 Gmail tests ✅; frontend type-check/lint (new files) ✅, 25 tests ✅, production build ✅. Eight pre-existing API tests need a local MongoDB and fail without one.
+The [automated tests](testing.md) cover the connector with synthetic Google responses and a test MongoDB database.
+Live Google authorization and delivery still require separate verification.

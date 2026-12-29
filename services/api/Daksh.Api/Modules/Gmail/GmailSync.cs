@@ -37,9 +37,10 @@ public sealed class GmailSyncEngine(GmailServices svc, GmailPipeline pipeline)
 
         try
         {
-            if (!account.Enabled || !cfg.Sync.Enabled) { await FinishAsync(states, run, accountId, "skipped", "Synchronisation is turned off for this account.", claimed.HistoryId, ct, success: true); return run; }
-            if (!GmailPermissionPolicy.IsAllowed(cfg.Permissions.Profile, cfg.Permissions.Overrides, GmailPermission.Read))
-            { await FinishAsync(states, run, accountId, "skipped", "Reading mail isn't permitted for this account.", claimed.HistoryId, ct, success: true); return run; }
+            if (!account.Enabled || !cfg.Sync.Enabled) { await FinishAsync(states, run, accountId, "skipped", "Synchronisation is turned off for this account.", claimed.HistoryId, ct); return run; }
+            if (!GmailPermissionPolicy.IsAllowed(cfg.Permissions.Profile, cfg.Permissions.Overrides, GmailPermission.Read)
+                || !GmailScopes.Satisfies(GmailScopes.Parse(account.GrantedScopes), GmailScopes.ReadOnly))
+            { await FinishAsync(states, run, accountId, "skipped", "Reading mail isn't permitted for this account.", claimed.HistoryId, ct); return run; }
 
             string newHistoryId;
             try
@@ -64,7 +65,7 @@ public sealed class GmailSyncEngine(GmailServices svc, GmailPipeline pipeline)
 
             await pipeline.EvaluateRepliesAsync(account, cfg, ct);
             await pipeline.SweepFollowUpsAsync(account, cfg, ct);
-            await FinishAsync(states, run, accountId, run.Failed > 0 ? "partial" : "ok", run.Failed > 0 ? $"{run.Failed} message(s) could not be processed." : null, newHistoryId, ct, success: true, initialDone: true);
+            await FinishAsync(states, run, accountId, run.Failed > 0 ? "partial" : "ok", run.Failed > 0 ? $"{run.Failed} message(s) could not be processed." : null, newHistoryId, ct, initialDone: true);
         }
         catch (GmailIntegrationException ex)
         {
@@ -199,18 +200,18 @@ public sealed class GmailSyncEngine(GmailServices svc, GmailPipeline pipeline)
     }
 
     private async Task FinishAsync(IMongoCollection<GmailSyncState> states, GmailSyncRun run, string accountId, string status, string? error, string? historyId, CancellationToken ct,
-        bool success = false, bool initialDone = false)
+        bool initialDone = false)
     {
-        run.Status = status == "skipped" ? "ok" : status;
+        run.Status = status;
         run.Error = error;
         run.FinishedUtc = DateTime.UtcNow;
-        var ok = success || status is "ok" or "partial";
-        var update = Builders<GmailSyncState>.Update.Set(s => s.Status, ok ? "Idle" : "Failed").Set(s => s.LastAttemptUtc, run.StartedUtc);
+        var update = Builders<GmailSyncState>.Update.Set(s => s.Status, status == "failed" ? "Failed" : "Idle").Set(s => s.LastAttemptUtc, run.StartedUtc);
         if (historyId is not null) update = update.Set(s => s.HistoryId, historyId);
         if (initialDone) update = update.Set(s => s.InitialSyncDone, true);
-        update = ok
-            ? update.Set(s => s.LastSuccessUtc, run.FinishedUtc).Set(s => s.LastError, error).Set(s => s.ConsecutiveFailures, 0).Inc(s => s.MessagesSynced, run.Processed)
-            : update.Set(s => s.LastFailureUtc, run.FinishedUtc).Set(s => s.LastError, error).Inc(s => s.ConsecutiveFailures, 1);
+        if (status is "ok" or "partial")
+            update = update.Set(s => s.LastSuccessUtc, run.FinishedUtc).Set(s => s.LastError, error).Set(s => s.ConsecutiveFailures, 0).Inc(s => s.MessagesSynced, run.Processed);
+        else if (status == "failed")
+            update = update.Set(s => s.LastFailureUtc, run.FinishedUtc).Set(s => s.LastError, error).Inc(s => s.ConsecutiveFailures, 1);
         await states.UpdateOneAsync(s => s.AccountId == accountId, update, cancellationToken: CancellationToken.None);
         await svc.Db.GetCollection<GmailSyncRun>("gmailSyncHistory").InsertOneAsync(run, cancellationToken: CancellationToken.None);
     }

@@ -1,4 +1,5 @@
 "use client";
+import { MAX_ATTACHMENT_BYTES, readAttachment, type Attached } from "@/lib/gmailAttachments";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, type GmailMessage, type GmailMessageSummary } from "@/lib/api";
@@ -73,21 +74,7 @@ function Icon({ path, className = "h-5 w-5" }: { path: string; className?: strin
   );
 }
 
-type Draft = { to: string; subject: string; body: string };
-type Attached = { fileName: string; mimeType: string; data: string; size: number };
-
-const MAX_ATTACHMENT_BYTES = 14 * 1024 * 1024;
-
-/** Reads a chosen file as base64 for the send endpoint. */
-function readAttachment(file: File): Promise<Attached> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
-    reader.onload = () => resolve({ fileName: file.name, mimeType: file.type || "application/octet-stream", data: String(reader.result).split(",")[1] ?? "", size: file.size });
-    reader.readAsDataURL(file);
-  });
-}
-
+type Draft = { to: string; subject: string; body: string; replyId?: string; forwardId?: string; includeOriginalFiles?: boolean };
 export function GmailMailbox({ showImages, onOpenSettings, initial }: {
   showImages: boolean; onOpenSettings?: () => void;
   /** Where to start when opened from the dashboard card: a query, a message to open, a blank compose window, or a focused search box. */
@@ -147,19 +134,21 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
     void load(text);
   }
 
-  /** Archive / trash / star / mark unread. The API enforces the permission profile and Google scope; if more access is needed we say so. */
-  async function messageAction(action: "archive" | "trash" | "star" | "unstar" | "unread", done: string) {
+  async function messageAction(action: "archive" | "trash" | "untrash" | "delete" | "star" | "unstar" | "read" | "unread", done: string) {
     if (!selected) return;
+    if (action === "delete" && !window.confirm("Permanently delete this message from Gmail? This cannot be undone.")) return;
     setError(null);
+    setNotice(null);
     try {
-      await gmailControl.messageAction(selected.id, action);
+      if (action === "delete") await api.permanentlyDeleteGmail(selected.id);
+      else await gmailControl.messageAction(selected.id, action);
       setNotice(done);
-      if (action === "archive" || action === "trash") {
+      if (["archive", "trash", "untrash", "delete"].includes(action)) {
         setMessages((list) => list.filter((m) => m.id !== selected.id));
         setSelected(null);
-      } else if (action === "unread") {
-        setMessages((list) => list.map((m) => (m.id === selected.id ? { ...m, isUnread: true } : m)));
-        setSelected(null);
+      } else if (action === "unread" || action === "read") {
+        setMessages((list) => list.map((m) => (m.id === selected.id ? { ...m, isUnread: action === "unread" } : m)));
+        if (action === "unread") setSelected(null);
       } else {
         setMessages((list) => list.map((m) => (m.id === selected.id ? { ...m, isStarred: action === "star" } : m)));
       }
@@ -175,7 +164,6 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
     setError(null);
     try {
       setSelected(await api.gmailMessage(message.id));
-      setMessages((list) => list.map((m) => (m.id === message.id ? { ...m, isUnread: false } : m)));
     } catch (err) {
       setError(messageError(err, "Could not open this message."));
     } finally {
@@ -187,31 +175,42 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
     const sender = parseSender(message.from);
     const quoted = message.body.split("\n").map((line) => `> ${line}`).join("\n");
     setDraft({
-      to: sender.address,
+      replyId: message.id,
+      to: message.replyTo || message.from,
       subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`,
       body: `\n\nOn ${fullDate(message.date)}, ${sender.name} wrote:\n${quoted}`,
     });
   }
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft) return;
+  async function submitDraft(save: boolean) {
+    if (!draft || sending) return;
     setSending(true);
     setError(null);
+    setNotice(null);
     try {
-      await api.sendGmailMessage({ ...draft, attachments: attached.map(({ fileName, mimeType, data }) => ({ fileName, mimeType, data })) });
+      const message = { to: draft.to, subject: draft.subject, body: draft.body, attachments: attached.map(({ fileName, mimeType, data }) => ({ fileName, mimeType, data })) };
+      let notice = "Message sent.";
+      if (save) {
+        await api.saveGmailDraft(message);
+        notice = "Draft saved in Gmail.";
+      } else if (draft.replyId) await api.replyGmail(draft.replyId, message);
+      else if (draft.forwardId) {
+        const result = await api.forwardGmail(draft.forwardId, message, !!draft.includeOriginalFiles);
+        if (result.skipped.length) notice = `Forwarded without these files: ${result.skipped.join(", ")}`;
+      } else await api.sendGmailMessage(message);
       setDraft(null);
       setAttached([]);
-      setNotice("Message sent.");
+      setNotice(notice);
       window.setTimeout(() => setNotice(null), 4000);
     } catch (err) {
-      setError(messageError(err, "Could not send this message."));
+      setError(messageError(err, save ? "Could not save this draft." : "Could not send this message."));
     } finally {
       setSending(false);
     }
   }
 
   const currentLabel = FOLDERS.find((f) => f.id === folder)?.label ?? "Search results";
+  const unread = messages.find((m) => m.id === selected?.id)?.isUnread;
 
   return (
     <div className={`overflow-hidden ${tileClass}`}>
@@ -247,6 +246,7 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
         {/* Sidebar */}
         <aside className="border-b border-line p-3 md:border-b-0 md:border-r">
           <button
+            disabled={!!draft}
             onClick={() => setDraft({ to: "", subject: "", body: "" })}
             className="mb-3 flex w-full items-center gap-3 rounded-2xl bg-[#c2e7ff] px-5 py-3.5 text-sm font-semibold text-[#001d35] shadow-sm transition-shadow hover:shadow-md"
           >
@@ -270,17 +270,23 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
         <section className="min-w-0" aria-label="Gmail messages">
           {selected ? (
             <article className="p-4 sm:p-6">
-              <div className="mb-4 flex items-center gap-2">
+              <div className="mb-4 flex flex-wrap items-center gap-2">
                 <button onClick={() => setSelected(null)} aria-label={`Back to ${currentLabel}`} className="rounded-full p-2 hover:bg-surface-2">
                   <Icon path="M15 5l-7 7 7 7" />
                 </button>
-                <span className="ml-auto flex items-center gap-1" role="toolbar" aria-label="Message actions">
-                  <button onClick={() => messageAction("archive", "Conversation archived.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Archive</button>
-                  <button onClick={() => messageAction("trash", "Moved to trash.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Trash</button>
-                  <button onClick={() => messageAction("unread", "Marked as unread.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Mark unread</button>
+                <span className="ml-auto flex flex-wrap items-center gap-1" role="toolbar" aria-label="Message actions">
+                  {folder === "trash" ? <>
+                    <button onClick={() => messageAction("untrash", "Restored from trash.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Restore</button>
+                    <button onClick={() => messageAction("delete", "Permanently deleted.")} className="rounded-full px-3 py-1.5 text-xs font-semibold text-danger hover:bg-danger-bg">Delete forever</button>
+                  </> : <>
+                    <button onClick={() => messageAction("archive", "Message archived.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Archive</button>
+                    <button onClick={() => messageAction("trash", "Moved to trash.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Trash</button>
+                  </>}
+                  <button onClick={() => unread ? messageAction("read", "Marked as read.") : messageAction("unread", "Marked as unread.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">{unread ? "Mark read" : "Mark unread"}</button>
                   <button onClick={() => messageAction(messages.find((m) => m.id === selected.id)?.isStarred ? "unstar" : "star", "Star updated.")} className="rounded-full px-3 py-1.5 text-xs font-semibold hover:bg-surface-2">Star</button>
                 </span>
-                <button onClick={() => reply(selected)} className="flex items-center gap-2 rounded-full border border-line px-4 py-1.5 text-sm font-semibold hover:bg-surface-2">
+                <button disabled={!!draft} onClick={() => setDraft({ forwardId: selected.id, to: "", subject: /^fwd:/i.test(selected.subject) ? selected.subject : `Fwd: ${selected.subject}`, body: "" })} className="rounded-full border border-line px-4 py-1.5 text-sm font-semibold hover:bg-surface-2">Forward</button>
+                <button disabled={!!draft} onClick={() => reply(selected)} className="flex items-center gap-2 rounded-full border border-line px-4 py-1.5 text-sm font-semibold hover:bg-surface-2">
                   <Icon path="M9 8L4 13l5 5M4 13h10a6 6 0 016 6" className="h-4 w-4" /> Reply
                 </button>
               </div>
@@ -346,16 +352,20 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
       {/* Compose window, bottom-right like Gmail */}
       {draft && (
         <form
-          onSubmit={send}
+          onSubmit={(event) => { event.preventDefault(); void submitDraft(false); }}
           className="fixed bottom-0 right-4 z-40 flex w-[min(34rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-t-xl border border-line bg-surface shadow-2xl"
         >
           <div className="flex items-center justify-between bg-[#404040] px-4 py-2.5 text-sm font-medium text-white">
-            <span>{draft.subject.startsWith("Re:") ? "Reply" : "New Message"}</span>
-            <button type="button" onClick={() => setDraft(null)} aria-label="Close compose" className="rounded p-1 hover:bg-white/20">✕</button>
+            <span>{draft.replyId ? "Reply" : draft.forwardId ? "Forward" : "New message"}</span>
+            <button type="button" disabled={sending} onClick={() => { setDraft(null); setAttached([]); }} aria-label="Close compose" className="rounded p-1 hover:bg-white/20">✕</button>
           </div>
-          <input value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} required placeholder="To" aria-label="To" className={`${inputClass} !rounded-none !border-0 !border-b`} />
-          <input value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} required placeholder="Subject" aria-label="Subject" className={`${inputClass} !rounded-none !border-0 !border-b`} />
-          <textarea value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} required rows={10} aria-label="Message" className={`${inputClass} !rounded-none !border-0 resize-y`} />
+          <input readOnly={!!draft.replyId} value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} required placeholder="To" aria-label="To" className={`${inputClass} !rounded-none !border-0 !border-b`} />
+          <input readOnly={!!draft.replyId || !!draft.forwardId} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} required placeholder="Subject" aria-label="Subject" className={`${inputClass} !rounded-none !border-0 !border-b`} />
+          <textarea value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} required={!draft.forwardId} placeholder={draft.forwardId ? "Optional note above the forwarded message" : ""} rows={8} aria-label="Message" className={`${inputClass} !rounded-none !border-0 resize-y`} />
+          {draft.forwardId && <label className="flex items-center gap-2 px-3 text-sm">
+            <input type="checkbox" checked={!!draft.includeOriginalFiles} onChange={(e) => setDraft({ ...draft, includeOriginalFiles: e.target.checked })} />
+            Include original attachments
+          </label>}
           {attached.length > 0 && (
             <ul className="flex flex-wrap gap-2 px-3 pt-2" aria-label="Attachments">
               {attached.map((a) => (
@@ -383,8 +393,9 @@ export function GmailMailbox({ showImages, onOpenSettings, initial }: {
                 }}
               />
             </label>
+            {!draft.replyId && !draft.forwardId && <button type="button" disabled={sending || !draft.to.trim()} onClick={() => void submitDraft(true)} className="rounded-full px-3 py-2 text-sm font-semibold hover:bg-hover">Save draft</button>}
             <button type="submit" disabled={sending} className="rounded-full bg-[#0b57d0] px-6 py-2 text-sm font-semibold text-white hover:bg-[#0a4cb8] disabled:opacity-60">
-              {sending ? "Sending…" : "Send"}
+              {sending ? "Working…" : "Send"}
             </button>
           </div>
         </form>

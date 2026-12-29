@@ -13,25 +13,29 @@ See `docs/POSTGRES_LEGACY.md` for the retired PostgreSQL/EF Core setup this repl
 Auth: `Auth__Mode=Development` (local only) or `Jwt` with `Auth__Authority`/`Auth__Audience`.
 Clients may send `X-Dev-User: <name>` in Development to act as different users.
 
+## Instamart
+
+The [Instamart instructions](providers/instamart/README.md) cover the offline demo in Development, optional Swiggy sign-in and callback URLs. Hosted access is off by default. See [Oracle API VM settings](providers/instamart/README.md#oracle-api-vm).
+
 ## Gmail
-Gmail uses Google OAuth; Daksh never collects or stores a user's Google password. Enable the Gmail API in
-Google Cloud Console, configure the OAuth consent screen, and create a Web application OAuth client with this
-authorized redirect URI:
 
-`http://localhost:5080/api/integrations/gmail/callback`
+Configure one Google web client per environment in the API. Each signed-in user can then choose
+**Connect Gmail** and grant access to their own Google account. Basic access requests read and send.
+[Full Gmail access](providers/gmail/oauth-and-scopes.md) is optional. Calendar requests its own scope.
 
-Store the OAuth client credentials in .NET user-secrets for local development:
+Enable the Gmail API and register the exact callback in [Google Cloud](providers/gmail/google-cloud-setup.md).
+Use .NET user secrets in development or inject these settings through the server's secret configuration.
 
-```bash
-dotnet user-secrets set "Gmail:OAuth:ClientId" "<client-id>" --project services/api/Daksh.Api
-dotnet user-secrets set "Gmail:OAuth:ClientSecret" "<client-secret>" --project services/api/Daksh.Api
-```
+| API environment variable | Value |
+| --- | --- |
+| `Gmail__OAuth__ClientId` | Google web client ID |
+| `Gmail__OAuth__ClientSecret` | Matching client secret, kept on the server |
+| `Gmail__OAuth__RedirectUri` | API callback, defaults to `http://localhost:5080/api/integrations/gmail/callback` |
+| `Gmail__OAuth__FrontendUrl` | Browser return page, defaults to `http://localhost:3000/apps/gmail` |
 
-The default redirect URI is for local development. Set `Gmail:OAuth:RedirectUri` and
-`Gmail:OAuth:FrontendUrl` for deployment, and provide the OAuth client ID and secret through the deployment's
-secret configuration. The API also requires `Security:Encryption:Keys` to encrypt OAuth tokens at rest.
-The requested Gmail scopes are read-only access and sending mail; Google may require OAuth app verification
-before allowing accounts outside the configured test users to connect.
+Use HTTPS URLs outside local development. Provide persistent `Security:Encryption:Keys` for token
+encryption. Keep secrets out of Git, command history and browser bundles. Google may require
+verification before additional users can connect.
 
 ## Worker
 `dotnet run --project services/worker/Daksh.Worker` (needs `Mongo__ConnectionString`/`Mongo__Database` set in its environment).

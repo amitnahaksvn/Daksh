@@ -94,7 +94,7 @@ public static class SelfAssistant
         - "show": show their lists.
         - "event": add a calendar event. Set "title", "start" (local time, "yyyy-MM-ddTHH:mm", worked out from the current time given below), "minutes" (length, 60 if not said) and "location" if given.
         - "calendar": they ask what is on their calendar / schedule / agenda. Set "from" and "to" as local dates "yyyy-MM-dd" (the same day for "today"; "to" is inclusive).
-        - "cart": they want items put in the shopping cart of a shopping app ("add milk and rice to my Amazon cart", "put a USB cable in my Flipkart cart"). Set "store" to the app (amazon, flipkart, bigbasket, zepto, swiggy-instamart, zomato or swiggy) and "text" to the item names separated by commas, each as a short product search ("usb c cable"). They are only added to the cart; the owner places the order themselves. A plain shopping-list request without a store ("add milk to my shopping list") is "add", not "cart".
+        - "cart": they want items put in the shopping cart of a shopping app ("add milk and rice to my Amazon cart", "put a USB cable in my Flipkart cart"). Set "store" to the app (amazon or flipkart) and "text" to the item names separated by commas, each as a short product search ("usb c cable"). They are only added to the cart; the owner places the order themselves. A plain shopping-list request without a store ("add milk to my shopping list") is "add", not "cart".
         - "send": they want a message sent to someone on a messaging app. Set "to" (the person's name or phone number) and "text" (the message, written the way the owner would say it, in the same language they used; keep their own words when they dictate them).
         """;
 
@@ -103,9 +103,11 @@ public static class SelfAssistant
     /// message is meant for the assistant at all. Returns the reply to send (already marked as ours), or null to stay silent.
     /// </summary>
     public static async Task<string?> HandleAsync(IMongoDatabase db, IAssistantOrchestrator orchestrator, ISecretProtector protector, IConfiguration config,
-        IHttpClientFactory clients, string userId, string text, ILogger log, CancellationToken ct, ISelfMessenger? messenger = null)
+        IHttpClientFactory clients, string userId, string text, ILogger log, CancellationToken ct, ISelfMessenger? messenger = null, HttpContext? request = null, string? channel = null)
     {
         if (!IsCandidate(text)) return null;
+        if (request is not null && channel is not null && InstamartModule.Available(request) && InstamartService.IsCommand(text))
+            return SelfCommands.ReplyMarker + await request.RequestServices.GetRequiredService<InstamartService>().Chat(userId, channel, text, ct);
         var cmd = SelfCommands.Parse(text);
         var pending = TakePending(userId);
         if (cmd.Kind == SelfCommandKind.None && pending is not null && IsListAnswer(text))

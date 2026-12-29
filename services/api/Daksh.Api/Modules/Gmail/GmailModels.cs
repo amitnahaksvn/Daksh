@@ -78,7 +78,7 @@ public sealed class GmailSyncRun
     public int Fetched { get; set; }
     public int Processed { get; set; }
     public int Failed { get; set; }
-    public string Status { get; set; } = "ok"; // ok | partial | failed
+    public string Status { get; set; } = "ok"; // ok | partial | failed | skipped
     public string? Error { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime FinishedUtc { get; set; }

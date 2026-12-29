@@ -66,6 +66,7 @@ describe("GmailControlCentre", () => {
     await tab("Sync & inbox");
     const toggle = await screen.findByRole("switch", { name: "Synchronise this account" });
     expect(toggle).not.toBeChecked(); // the backend value, not a hard-coded default
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
 
     await userEvent.click(toggle);
     expect(screen.getByText("You have unsaved changes.")).toBeInTheDocument();
@@ -115,6 +116,26 @@ describe("GmailControlCentre", () => {
     await userEvent.selectOptions(screen.getByLabelText("Approval mode"), "AutoCategories");
     expect(screen.getByRole("switch", { name: "Allow automatic sending" })).toBeEnabled();
     expect(screen.getByRole("switch", { name: "Allow automatic sending" })).not.toBeChecked();
+  });
+
+  it("sets direct access for one mailbox with a chat-only sending opt-out", async () => {
+    vi.spyOn(gmailControl, "accounts").mockResolvedValue([account("a1", "one@example.com")]);
+    vi.spyOn(gmailControl, "config").mockResolvedValue(config());
+    vi.spyOn(gmailControl, "permissions").mockResolvedValue({ profile: "Assisted", scopes: [], features: [], upgradeFeatures: [] });
+    vi.spyOn(gmailControl, "audit").mockResolvedValue({ total: 0, items: [] });
+    const save = vi.spyOn(gmailControl, "saveConfig").mockImplementation(async (_i, c) => c);
+    render(<GmailControlCentre />);
+    await tab("Security");
+    expect(await screen.findByLabelText("Chat access")).toHaveValue("Review");
+    await userEvent.click(screen.getByRole("button", { name: "Enable all Gmail actions" }));
+    expect(screen.getByLabelText("Chat access")).toHaveValue("Direct");
+    await userEvent.click(screen.getByRole("switch", { name: "Send email" }));
+    expect(screen.getByRole("switch", { name: "Forward email" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0]).toBe("a1");
+    expect(save.mock.calls[0][1].permissions).toMatchObject({ chatMode: "Direct", chatDenied: ["send"], overrides: { send: true, permanentDelete: true } });
+    expect(save.mock.calls[0][1].ai.allowExternalProviders).toBe(false);
   });
 
   it("changes the permission profile and per-permission overrides", async () => {

@@ -26,7 +26,7 @@ public static class ServiceCollectionExtensions
             // "-lite" models carry a much higher free-tier daily quota than the flagship model (we hit
             // gemini-3.8-flash's 20-requests/day cap almost immediately); prefer this unless overridden.
             var geminiModel = config["Ai:Gemini:Model"] ?? "gemini-3.5-flash-lite";
-            s.AddSingleton(_ => new GeminiChatClient(new HttpClient(), geminiApiKey, geminiModel));
+            s.AddSingleton(_ => new GeminiChatClient(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), geminiApiKey, geminiModel));
             s.AddSingleton(sp =>
                 new ChatModelRegistration("gemini", sp.GetRequiredService<GeminiChatClient>(), ModelLocality.Cloud, IsSimulated: false, CostRank: 1));
         }

@@ -57,6 +57,18 @@ public class OrchestratorTests
     }
 
     [Fact]
+    public async Task Replayed_conversation_uses_the_same_cloud_redaction_as_the_current_request()
+    {
+        var cloud = new SpyClient();
+        using var sp = Build(cloud);
+        await sp.GetRequiredService<IAssistantOrchestrator>().RespondAsync(new(User(share: true), "what happened?",
+            [("user", "user@private.test"), ("assistant", "assistant@private.test")]));
+        var sent = string.Join("\n", cloud.Received.Select(m => m.Text));
+        Assert.DoesNotContain("@private.test", sent);
+        Assert.Contains("[email]", sent);
+    }
+
+    [Fact]
     public async Task Prompt_injection_is_flagged()
     {
         var r = await Build().GetRequiredService<IAssistantOrchestrator>()

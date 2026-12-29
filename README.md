@@ -16,8 +16,8 @@ under the user's control. This monorepo holds every component.
 
 Tests live in `tests/` (plus colocated web/mobile unit tests), infrastructure in `infrastructure/`, docs in `docs/`.
 
-> **Status: foundation.** Everything external (AI providers, email, calendar, push, n8n, identity) runs on **mock adapters**
-> and is reported as `Mock` by `GET /api/v1/integrations`. Nothing is claimed operational until verified.
+> The legacy `GET /api/v1/integrations` endpoint reports mock adapters. Configured connectors can use real accounts.
+> See the [API guide](docs/API.md) for connector routes and the access each one needs.
 > The Daksh Master Prompt is **not** in this repository yet; see `docs/REQUIREMENTS_TRACKER.md`.
 
 ## Prerequisites
@@ -25,6 +25,10 @@ Tests live in `tests/` (plus colocated web/mobile unit tests), infrastructure in
 .NET SDK 10, Node.js 22+, Flutter stable (mobile only). MongoDB is a remote Atlas cluster -- nothing to install locally.
 
 ## Quick start
+
+For [Gmail in chat](docs/providers/gmail/README.md#gmail-in-chat), connect a mailbox and choose which actions to allow in Gmail Security. Review is the default for changes. See [Google setup](docs/SETUP.md#gmail) for full access.
+
+Try the [Swiggy Instamart workspace](docs/providers/instamart/README.md) for offline grocery search, chat, cart editing and simulated checkout. Optional [hosted sign-in](docs/providers/instamart/README.md#oracle-api-vm) uses the Oracle API VM configuration.
 
 ```bash
 cp .env.example .env   # fill in MONGO_CONNECTION_STRING / MONGO_DATABASE

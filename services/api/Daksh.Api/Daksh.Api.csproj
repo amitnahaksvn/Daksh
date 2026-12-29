@@ -3,6 +3,9 @@
     <UserSecretsId>daksh-api-local-development</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Daksh.Api.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\shared\Daksh.Domain\Daksh.Domain.csproj" />
     <ProjectReference Include="..\..\integrations\Daksh.Integrations\Daksh.Integrations.csproj" />
     <ProjectReference Include="..\..\platform\Daksh.Platform.Core\Daksh.Platform.Core.csproj" />

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { buttonClass, secondaryButtonClass, Loading, inputClass } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { gmailControl, type Analysis, type GmailConfig, type GmailNotification, type SyncRun, type SyncStatus } from "@/lib/gmailControl";
 import { Banner, errText, ListField, NumberField, Section, SelectField, Switch, TextField, Field } from "./parts";
 
@@ -51,7 +51,10 @@ export function SyncTab({ cfg, update, accountId }: Props) {
           {status && status.deadLetters > 0 && ` ${status.deadLetters} message(s) failed repeatedly and were set aside.`}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button className={`${buttonClass} px-4 py-2 text-xs`} disabled={busy} onClick={() => act(() => gmailControl.syncRun(accountId), "Sync finished.")}>Sync now</button>
+          <button className={`${buttonClass} px-4 py-2 text-xs`} disabled={busy || !s.enabled} onClick={() => act(async () => {
+            const run = await gmailControl.syncRun(accountId);
+            if (run.status !== "ok") { refresh(); throw new ApiError(409, run.error ?? `Sync ${run.status}.`); }
+          }, "Sync finished.")}>Sync now</button>
           <button className={`${secondaryButtonClass} px-4 py-2 text-xs`} disabled={busy} onClick={() => act(() => gmailControl.syncToggle(accountId, !s.enabled).then(() => update((c) => { c.sync.enabled = !s.enabled; })), s.enabled ? "Sync stopped." : "Sync started.")}>{s.enabled ? "Stop syncing" : "Start syncing"}</button>
           {status?.pushConfigured && <button className={`${secondaryButtonClass} px-4 py-2 text-xs`} disabled={busy} onClick={() => act(() => gmailControl.renewWatch(accountId), "Push subscription renewed.")}>Renew push subscription</button>}
         </div>
@@ -92,7 +95,7 @@ export function AiTab({ cfg, update }: Props) {
   const a = cfg.ai;
   return (
     <>
-      <Section title="AI email intelligence" hint="Daksha analyses mail on its own server with a built-in English classifier. Email text is never sent to an external AI provider.">
+      <Section title="AI email intelligence" hint="Classification runs locally. You can separately allow sharing email content with the chat provider under Security.">
         <Switch label="Enable AI processing for this account" checked={a.enabled} onChange={(v) => update((c) => { c.ai.enabled = v; })} />
         <SelectField label="Process" value={a.scope} onChange={(v) => update((c) => { c.ai.scope = v; })}
           options={[{ value: "all", label: "All emails" }, { value: "important", label: "Only important emails" }, { value: "categories", label: "Only selected categories" }]} />

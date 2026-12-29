@@ -1,5 +1,22 @@
 # Architecture
 
+## Chat actions
+
+`AssistantModule` routes candidate instructions to `GmailChatPlanner`. It replaces addresses with local
+references before calling the configured model. The command prompt excludes memory, history and provider
+data. A closed set of commands maps to typed Gmail handlers. The server resolves mailbox ownership, target IDs,
+custom labels, grants, chat restrictions and profile permissions. A named recipient suggestion requires review.
+Google quota responses may be retried. Ambiguous server errors on writes are never automatically replayed.
+
+`GmailChatReviews` holds at most 500 pending reviews in process. A single owner can consume each once.
+The decision checks the conversation, consent, account, current permissions and applicable draft version again.
+The implementation assumes a single API instance. Chat receipts and connector audit entries record the outcome.
+Explicit mailbox reads display their result for one turn and store a placeholder in history. New Gmail turns
+are excluded from later model history. Ordinary question answering restricts live and synced context by
+enabled account, access, AI sharing consent and message exclusions.
+
+## Mailbox and sync
+
 ```
 Browser ──► Next.js control centre ──► Daksh.Api  /api/integrations/gmail/*
                                          │  GmailGuard (account → enabled → permission → OAuth scope)
